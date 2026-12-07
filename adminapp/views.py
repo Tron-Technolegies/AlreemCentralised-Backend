@@ -1919,6 +1919,7 @@ def create_branch(request):
                 manager_name=manager_name,
                 phone=phone,
                 capacity=capacity,
+                is_active=True,
             )
 
             admin_user = User.objects.create_user(
@@ -1928,17 +1929,25 @@ def create_branch(request):
                 tenant=tenant,
                 branch=branch,
             )
+    except IntegrityError as e:
+        print("ACTUAL DATABASE ERROR:", str(e))
 
-    except IntegrityError:
         return JsonResponse(
             {
-                "error": (
-                    "Unable to create the branch or admin account. "
-                    "Check for duplicate values and try again."
-                )
+                "error": str(e)
             },
-            status=400,
+            status=400
         )
+    # except IntegrityError:
+    #     return JsonResponse(
+    #         {
+    #             "error": (
+    #                 "Unable to create the branch or admin account. "
+    #                 "Check for duplicate values and try again."
+    #             )
+    #         },
+    #         status=400,
+    #     )
 
     return JsonResponse(
         {

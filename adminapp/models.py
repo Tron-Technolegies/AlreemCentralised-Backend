@@ -37,6 +37,7 @@ class Branch(TenantBaseModel):
     manager_name = models.CharField(max_length=255, blank=True, null=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
     capacity = models.IntegerField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
 
     def __str__(self):
         return f"{self.tenant.name} - {self.name}"
