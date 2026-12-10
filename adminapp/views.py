@@ -1009,7 +1009,10 @@ def get_members(request):
             **get_branch_filter(request, tenant)
         )
         .select_related("plan", "branch")
-        .order_by("-mbid")
+        .annotate(
+            numeric_id=Cast("id", BigIntegerField())
+        )
+        .order_by("numeric_id")
     )
 
     data = []
