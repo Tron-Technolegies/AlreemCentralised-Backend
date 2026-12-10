@@ -983,7 +983,6 @@ def auto_resume_member(member, today):
     member.status = "Active"
     member.save()
 
-
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_members(request):
@@ -1009,10 +1008,7 @@ def get_members(request):
             **get_branch_filter(request, tenant)
         )
         .select_related("plan", "branch")
-        .annotate(
-            numeric_id=Cast("id", BigIntegerField())
-        )
-        .order_by("numeric_id")
+        .order_by("-mbid")
     )
 
     data = []
@@ -1139,6 +1135,7 @@ def get_members(request):
             ),
 
             "join_date": member.join_date,
+
             "expiry_date": (
                 member.expiry_date.isoformat()
                 if member.expiry_date
@@ -1148,6 +1145,7 @@ def get_members(request):
             "paid_amount": member.paid_amount,
             "due_amount": member.due_amount,
             "status": member.status,
+
             "photo": (
                 member.photo.url
                 if member.photo
@@ -1172,9 +1170,7 @@ def get_members(request):
             "pause_count": pause_count,
         })
 
-    return JsonResponse(data,safe=False)
-
-
+    return JsonResponse(data, safe=False)
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_member(request, member_id):
