@@ -1,0 +1,508 @@
+MBID 1053: unsafe or duplicate member row
+MBID 1135: unsafe or duplicate member row
+MBID 1220: unsafe or duplicate member row
+MBID 1304: unsafe or duplicate member row
+MBID 1306: unsafe or duplicate member row
+MBID 1316: unsafe or duplicate member row
+MBID 1454: unsafe or duplicate member row
+MBID 1460: unsafe or duplicate member row
+MBID 1468: unsafe or duplicate member row
+MBID 1469: unsafe or duplicate member row
+MBID 1473: unsafe or duplicate member row
+MBID 1474: unsafe or duplicate member row
+MBID 1480: unsafe or duplicate member row
+MBID 1481: unsafe or duplicate member row
+MBID 1538: unsafe or duplicate member row
+MBID 1547: unsafe or duplicate member row
+MBID 1562: unsafe or duplicate member row
+MBID 1595: unsafe or duplicate member row
+MBID 1616: unsafe or duplicate member row
+MBID 1681: unsafe or duplicate member row
+MBID 385: unsafe or duplicate member row
+MBID 391: unsafe or duplicate member row
+MBID 541: unsafe or duplicate member row
+MBID 557: unsafe or duplicate member row
+MBID 652: unsafe or duplicate member row
+MBID 725: unsafe or duplicate member row
+MBID 850: unsafe or duplicate member row
+MBID 920: unsafe or duplicate member row
+MBID 17: conflict expiry_date
+MBID 17 | paid_amount | OLD: 1500.0 | NEW: 1000.0
+MBID 17: updated paid_amount
+MBID 34 | expiry_date | OLD: 2026-11-04 | NEW: 2026-12-12
+MBID 34: updated expiry_date
+MBID 37 | expiry_date | OLD: 2026-10-02 | NEW: 2026-12-30
+MBID 37: updated expiry_date
+MBID 46 | expiry_date | OLD: 2026-04-09 | NEW: 2027-01-07
+MBID 46: updated expiry_date
+MBID 48 | expiry_date | OLD: 2026-11-16 | NEW: 2026-12-16
+MBID 48: updated expiry_date
+MBID 67 | expiry_date | OLD: 2026-11-07 | NEW: 2026-12-07
+MBID 67: updated expiry_date
+MBID 68 | expiry_date | OLD: 2026-11-21 | NEW: 2026-12-25
+MBID 68: updated expiry_date
+MBID 83 | gender | OLD: MALE | NEW: M
+MBID 83 | age | OLD: 36 | NEW: 32
+MBID 83 | expiry_date | OLD: 2026-12-04 | NEW: 2027-01-04
+MBID 83: updated age,expiry_date,gender
+MBID 91 | expiry_date | OLD: 2026-11-08 | NEW: 2027-02-08
+MBID 91: updated expiry_date
+MBID 103 | gender | OLD: MALE | NEW: M
+MBID 103 | age | OLD: 36 | NEW: 32
+MBID 103 | expiry_date | OLD: 2026-11-10 | NEW: 2027-01-08
+MBID 103: updated age,expiry_date,gender
+MBID 178 | expiry_date | OLD: 2026-11-18 | NEW: 2026-12-18
+MBID 178: updated expiry_date
+MBID 179 | expiry_date | OLD: 2026-04-11 | NEW: 2027-02-02
+MBID 179 | plan_id | OLD: 14 | NEW: 10
+MBID 179: updated expiry_date,plan_id
+MBID 237 | expiry_date | OLD: 2025-01-30 | NEW: 2027-02-02
+MBID 237 | plan_id | OLD: 14 | NEW: 10
+MBID 237 | paid_amount | OLD: 0.0 | NEW: 8000.0
+MBID 237: updated expiry_date,paid_amount,plan_id
+MBID 260 | expiry_date | OLD: 2026-11-13 | NEW: 2026-11-24
+MBID 260: updated expiry_date
+MBID 269 | age | OLD: 32 | NEW: 36
+MBID 269 | expiry_date | OLD: 2026-11-06 | NEW: 2026-12-23
+MBID 269: updated age,expiry_date
+MBID 277 | expiry_date | OLD: 2026-11-08 | NEW: 2026-12-25
+MBID 277: updated expiry_date
+MBID 308 | expiry_date | OLD: 2026-11-14 | NEW: 2026-12-16
+MBID 308: updated expiry_date
+MBID 318 | expiry_date | OLD: 2026-11-16 | NEW: 2026-12-16
+MBID 318: updated expiry_date
+MBID 379 | gender | OLD: MALE | NEW: M
+MBID 379 | age | OLD: 36 | NEW: 32
+MBID 379 | expiry_date | OLD: 2026-11-22 | NEW: 2027-06-25
+MBID 379 | plan_id | OLD: 7 | NEW: 8
+MBID 379 | paid_amount | OLD: 4000.0 | NEW: 8500.0
+MBID 379: updated age,expiry_date,gender,paid_amount,plan_id
+MBID 394 | expiry_date | OLD: 2026-08-02 | NEW: 2027-01-23
+MBID 394: updated expiry_date
+MBID 411 | expiry_date | OLD: 2024-07-11 | NEW: 2026-12-23
+MBID 411 | plan_id | OLD: 14 | NEW: 12
+MBID 411 | paid_amount | OLD: 0.0 | NEW: 1500.0
+MBID 411: updated expiry_date,paid_amount,plan_id
+MBID 421 | expiry_date | OLD: 2026-10-18 | NEW: 2027-01-01
+MBID 421: updated expiry_date
+MBID 422 | expiry_date | OLD: 2026-11-26 | NEW: 2026-12-26
+MBID 422 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 422 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 422: updated due_amount,expiry_date,paid_amount
+MBID 435 | expiry_date | OLD: 2026-11-22 | NEW: 2027-01-07
+MBID 435: updated expiry_date
+MBID 441 | expiry_date | OLD: 2026-09-10 | NEW: 2027-01-03
+MBID 441 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 441 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 441: updated due_amount,expiry_date,paid_amount
+MBID 447 | expiry_date | OLD: 2026-11-09 | NEW: 2026-12-16
+MBID 447: updated expiry_date
+MBID 448 | expiry_date | OLD: 2026-11-17 | NEW: 2026-12-17
+MBID 448: updated expiry_date
+MBID 470 | expiry_date | OLD: 2026-11-05 | NEW: 2026-11-26
+MBID 470: updated expiry_date
+MBID 484 | expiry_date | OLD: 2026-11-18 | NEW: 2026-12-18
+MBID 484: updated expiry_date
+MBID 490 | location | OLD: PUTHUVANOOR PUTHOOR | NEW: KURUVANNUR
+MBID 490 | gender | OLD: MALE | NEW: M
+MBID 490 | age | OLD: 36 | NEW: 32
+MBID 490: updated age,gender,location
+MBID 510 | expiry_date | OLD: 2026-10-10 | NEW: 2026-12-16
+MBID 510: updated expiry_date
+MBID 535 | expiry_date | OLD: 2024-12-26 | NEW: 2026-12-09
+MBID 535: updated expiry_date
+MBID 571 | gender | OLD: MALE | NEW: M
+MBID 571 | age | OLD: 36 | NEW: 32
+MBID 571 | expiry_date | OLD: 2026-02-14 | NEW: 2026-12-16
+MBID 571: updated age,expiry_date,gender
+MBID 574 | expiry_date | OLD: 2026-11-09 | NEW: 2026-12-16
+MBID 574: updated expiry_date
+MBID 579 | expiry_date | OLD: 2026-09-12 | NEW: 2026-12-17
+MBID 579: updated expiry_date
+MBID 580 | expiry_date | OLD: 2026-11-13 | NEW: 2027-01-07
+MBID 580 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 580 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 580: updated due_amount,expiry_date,paid_amount
+MBID 598 | expiry_date | OLD: 2025-08-07 | NEW: 2026-12-24
+MBID 598 | paid_amount | OLD: 0.0 | NEW: 1500.0
+MBID 598: updated expiry_date,paid_amount
+MBID 604 | expiry_date | OLD: 2026-11-06 | NEW: 2027-01-06
+MBID 604 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 604 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 604: updated due_amount,expiry_date,paid_amount
+MBID 607 | expiry_date | OLD: 2026-11-10 | NEW: 2026-12-10
+MBID 607: updated expiry_date
+MBID 615 | expiry_date | OLD: 2026-11-01 | NEW: 2027-02-01
+MBID 615: updated expiry_date
+MBID 616 | expiry_date | OLD: 2026-07-20 | NEW: 2027-02-11
+MBID 616: updated expiry_date
+MBID 617 | expiry_date | OLD: 2026-11-01 | NEW: 2026-12-18
+MBID 617: updated expiry_date
+MBID 622: invalid phone
+MBID 627 | expiry_date | OLD: 2026-10-29 | NEW: 2027-03-01
+MBID 627 | plan_id | OLD: 10 | NEW: 11
+MBID 627 | paid_amount | OLD: 3000.0 | NEW: 10000.0
+MBID 627 | due_amount | OLD: 5000.0 | NEW: 0.0
+MBID 627: updated due_amount,expiry_date,paid_amount,plan_id
+MBID 630 | expiry_date | OLD: 2026-08-25 | NEW: 2026-12-16
+MBID 630: updated expiry_date
+MBID 640 | expiry_date | OLD: 2026-11-08 | NEW: 2026-12-08
+MBID 640: updated expiry_date
+MBID 664 | expiry_date | OLD: 2026-12-05 | NEW: 2026-12-28
+MBID 664: updated expiry_date
+MBID 665 | expiry_date | OLD: 2026-12-04 | NEW: 2027-01-07
+MBID 665: updated expiry_date
+MBID 700 | expiry_date | OLD: 2026-11-01 | NEW: 2026-12-30
+MBID 700: updated expiry_date
+MBID 701 | expiry_date | OLD: 2026-11-02 | NEW: 2026-12-13
+MBID 701: updated expiry_date
+MBID 704 | phone | OLD: 9539527399 | NEW: 7907350655
+MBID 704 | expiry_date | OLD: 2026-10-19 | NEW: 2026-11-19
+MBID 704: updated expiry_date,phone
+MBID 750 | expiry_date | OLD: 2026-10-12 | NEW: 2026-12-23
+MBID 750: updated expiry_date
+MBID 767 | expiry_date | OLD: 2026-11-08 | NEW: 2026-12-08
+MBID 767: updated expiry_date
+MBID 768 | expiry_date | OLD: 2026-11-20 | NEW: 2026-12-20
+MBID 768: updated expiry_date
+MBID 770 | expiry_date | OLD: 2026-11-26 | NEW: 2026-12-26
+MBID 770 | paid_amount | OLD: 1500.0 | NEW: 1000.0
+MBID 770: updated expiry_date,paid_amount
+MBID 775 | expiry_date | OLD: 2026-09-27 | NEW: 2026-12-25
+MBID 775 | paid_amount | OLD: 1000.0 | NEW: 1500.0
+MBID 775: updated expiry_date,paid_amount
+MBID 789 | expiry_date | OLD: 2026-10-18 | NEW: 2027-01-05
+MBID 789: updated expiry_date
+MBID 792 | expiry_date | OLD: 2026-11-07 | NEW: 2026-12-07
+MBID 792: updated expiry_date
+MBID 814 | expiry_date | OLD: 2026-11-26 | NEW: 2027-01-01
+MBID 814 | paid_amount | OLD: 5000.0 | NEW: 1500.0
+MBID 814: updated expiry_date,paid_amount
+MBID 817 | expiry_date | OLD: 2026-08-01 | NEW: 2026-12-04
+MBID 817: updated expiry_date
+MBID 822 | expiry_date | OLD: 2026-12-04 | NEW: 2027-01-04
+MBID 822: updated expiry_date
+MBID 847 | expiry_date | OLD: 2026-11-08 | NEW: 2026-12-08
+MBID 847: updated expiry_date
+MBID 863 | expiry_date | OLD: 2026-10-13 | NEW: 2026-12-13
+MBID 863: updated expiry_date
+MBID 917 | expiry_date | OLD: 2026-11-02 | NEW: 2026-12-26
+MBID 917: updated expiry_date
+MBID 926 | expiry_date | OLD: 2026-10-22 | NEW: 2027-02-23
+MBID 926 | plan_id | OLD: 12 | NEW: 10
+MBID 926 | paid_amount | OLD: 1500.0 | NEW: 6500.0
+MBID 926: updated expiry_date,paid_amount,plan_id
+MBID 934 | expiry_date | OLD: 2026-11-08 | NEW: 2026-12-23
+MBID 934: updated expiry_date
+MBID 941 | expiry_date | OLD: 2026-12-03 | NEW: 2027-03-03
+MBID 941 | paid_amount | OLD: 0.0 | NEW: 10000.0
+MBID 941: updated expiry_date,paid_amount
+MBID 974 | expiry_date | OLD: 2026-10-21 | NEW: 2026-12-16
+MBID 974: updated expiry_date
+MBID 976 | expiry_date | OLD: 2026-10-29 | NEW: 2027-01-29
+MBID 976 | paid_amount | OLD: 0.0 | NEW: 8000.0
+MBID 976: updated expiry_date,paid_amount
+MBID 978 | expiry_date | OLD: 2026-01-19 | NEW: 2026-12-23
+MBID 978 | plan_id | OLD: 14 | NEW: 12
+MBID 978 | paid_amount | OLD: 0.0 | NEW: 1500.0
+MBID 978: updated expiry_date,paid_amount,plan_id
+MBID 989 | expiry_date | OLD: 2026-11-10 | NEW: 2026-12-10
+MBID 989: updated expiry_date
+MBID 994 | expiry_date | OLD: 2026-11-27 | NEW: 2026-12-27
+MBID 994: updated expiry_date
+MBID 1003 | expiry_date | OLD: 2026-10-23 | NEW: 2026-12-24
+MBID 1003 | paid_amount | OLD: 1500.0 | NEW: 500.0
+MBID 1003: updated expiry_date,paid_amount
+MBID 1005 | expiry_date | OLD: 2026-11-05 | NEW: 2026-12-05
+MBID 1005: updated expiry_date
+MBID 1018 | expiry_date | OLD: 2026-10-23 | NEW: 2026-11-23
+MBID 1018: updated expiry_date
+MBID 1025 | expiry_date | OLD: 2026-08-21 | NEW: 2027-01-01
+MBID 1025: updated expiry_date
+MBID 1044 | expiry_date | OLD: 2026-11-25 | NEW: 2026-12-25
+MBID 1044: updated expiry_date
+MBID 1081 | gender | OLD: MALE | NEW: M
+MBID 1081 | age | OLD: 36 | NEW: 32
+MBID 1081 | expiry_date | OLD: 2026-06-18 | NEW: 2026-11-18
+MBID 1081: updated age,expiry_date,gender
+MBID 1103 | name | OLD: NELSON | NEW: NELSON KJ
+MBID 1103 | gender | OLD: MALE | NEW: M
+MBID 1103 | age | OLD: 36 | NEW: 32
+MBID 1103 | expiry_date | OLD: 2026-03-19 | NEW: 2027-01-07
+MBID 1103 | plan_id | OLD: 14 | NEW: 12
+MBID 1103 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1103: updated age,due_amount,expiry_date,gender,name,plan_id
+MBID 1161 | expiry_date | OLD: 2026-02-23 | NEW: 2026-12-18
+MBID 1161: updated expiry_date
+MBID 1162 | expiry_date | OLD: 2026-09-17 | NEW: 2027-01-04
+MBID 1162 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 1162 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1162: updated due_amount,expiry_date,paid_amount
+MBID 1164 | expiry_date | OLD: 2026-11-14 | NEW: 2026-12-14
+MBID 1164: updated expiry_date
+MBID 1165 | expiry_date | OLD: 2026-01-15 | NEW: 2026-12-09
+MBID 1165: updated expiry_date
+MBID 1168 | expiry_date | OLD: 2026-11-01 | NEW: 2027-02-23
+MBID 1168 | plan_id | OLD: 12 | NEW: 10
+MBID 1168 | paid_amount | OLD: 1500.0 | NEW: 6500.0
+MBID 1168: updated expiry_date,paid_amount,plan_id
+MBID 1170 | phone | OLD: 9645438359 | NEW: 8921763543
+MBID 1170 | gender | OLD: MALE | NEW: M
+MBID 1170 | age | OLD: 36 | NEW: 32
+MBID 1170 | expiry_date | OLD: 2026-12-03 | NEW: 2027-03-03
+MBID 1170: updated age,expiry_date,gender,phone
+MBID 1178 | expiry_date | OLD: 2026-11-16 | NEW: 2026-12-16
+MBID 1178: updated expiry_date
+MBID 1181 | expiry_date | OLD: 2026-11-13 | NEW: 2026-12-13
+MBID 1181: updated expiry_date
+MBID 1188 | expiry_date | OLD: 2026-11-27 | NEW: 2027-01-03
+MBID 1188 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 1188 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1188: updated due_amount,expiry_date,paid_amount
+MBID 1192 | expiry_date | OLD: 2026-09-16 | NEW: 2026-12-09
+MBID 1192 | plan_id | OLD: 12 | NEW: 6
+MBID 1192 | paid_amount | OLD: 1500.0 | NEW: 750.0
+MBID 1192: updated expiry_date,paid_amount,plan_id
+MBID 1197 | gender | OLD: MALE | NEW: M
+MBID 1197 | age | OLD: 36 | NEW: 32
+MBID 1197: updated age,gender
+MBID 1199 | expiry_date | OLD: 2026-11-14 | NEW: 2026-12-16
+MBID 1199: updated expiry_date
+MBID 1206 | expiry_date | OLD: 2023-10-26 | NEW: 2026-12-21
+MBID 1206 | plan_id | OLD: 14 | NEW: 12
+MBID 1206 | paid_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1206: updated expiry_date,paid_amount,plan_id
+MBID 1210 | expiry_date | OLD: 2026-11-19 | NEW: 2026-12-19
+MBID 1210: updated expiry_date
+MBID 1213 | expiry_date | OLD: 2025-07-02 | NEW: 2026-12-07
+MBID 1213: updated expiry_date
+MBID 1243 | expiry_date | OLD: 2025-02-28 | NEW: 2026-12-11
+MBID 1243: updated expiry_date
+MBID 1249 | gender | OLD: MALE | NEW: F
+MBID 1249 | age | OLD: 36 | NEW: 32
+MBID 1249: updated age,gender
+MBID 1268 | expiry_date | OLD: 2025-09-07 | NEW: 2026-12-24
+MBID 1268 | paid_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1268: updated expiry_date,paid_amount
+MBID 1284 | expiry_date | OLD: 2026-07-22 | NEW: 2026-12-10
+MBID 1284 | plan_id | OLD: 12 | NEW: 6
+MBID 1284 | paid_amount | OLD: 1500.0 | NEW: 750.0
+MBID 1284: updated expiry_date,paid_amount,plan_id
+MBID 1289 | expiry_date | OLD: 2026-08-30 | NEW: 2026-12-10
+MBID 1289: updated expiry_date
+MBID 1319 | gender | OLD: MALE | NEW: M
+MBID 1319 | age | OLD: 36 | NEW: 32
+MBID 1319 | expiry_date | OLD: 2026-12-01 | NEW: 2027-03-01
+MBID 1319 | paid_amount | OLD: 0.0 | NEW: 10000.0
+MBID 1319: updated age,expiry_date,gender,paid_amount
+MBID 1324 | gender | OLD: MALE | NEW: M
+MBID 1324 | age | OLD: 36 | NEW: 32
+MBID 1324 | expiry_date | OLD: 2026-07-08 | NEW: 2026-12-26
+MBID 1324: updated age,expiry_date,gender
+MBID 1329 | expiry_date | OLD: 2026-09-27 | NEW: 2026-12-24
+MBID 1329: updated expiry_date
+MBID 1332 | expiry_date | OLD: 2026-12-02 | NEW: 2027-01-02
+MBID 1332: updated expiry_date
+MBID 1350: invalid age
+MBID 1357 | expiry_date | OLD: 2026-12-01 | NEW: 2027-01-01
+MBID 1357 | plan_id | OLD: 12 | NEW: 15
+MBID 1357 | paid_amount | OLD: 500.0 | NEW: 0.0
+MBID 1357 | due_amount | OLD: 0.0 | NEW: 500.0
+MBID 1357: updated due_amount,expiry_date,paid_amount,plan_id
+MBID 1375 | expiry_date | OLD: 2026-12-08 | NEW: 2027-01-08
+MBID 1375 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 1375 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1375: updated due_amount,expiry_date,paid_amount
+MBID 1381: invalid age
+MBID 1383 | expiry_date | OLD: 2026-09-24 | NEW: 2026-12-24
+MBID 1383: updated expiry_date
+MBID 1386 | expiry_date | OLD: 2026-07-13 | NEW: 2027-01-03
+MBID 1386: updated expiry_date
+MBID 1410 | phone | OLD: 6282018189 | NEW: 7012017283
+MBID 1410: updated phone
+MBID 1417 | expiry_date | OLD: 2026-10-04 | NEW: 2026-12-17
+MBID 1417: updated expiry_date
+MBID 1420 | expiry_date | OLD: 2026-11-15 | NEW: 2026-11-28
+MBID 1420: updated expiry_date
+MBID 1424 | expiry_date | OLD: 2026-11-15 | NEW: 2026-12-15
+MBID 1424: updated expiry_date
+MBID 1425: invalid age
+MBID 1427 | expiry_date | OLD: 2026-10-06 | NEW: 2027-01-07
+MBID 1427: updated expiry_date
+MBID 1436 | expiry_date | OLD: 2026-11-03 | NEW: 2026-12-03
+MBID 1436: updated expiry_date
+MBID 1440 | expiry_date | OLD: 2026-10-30 | NEW: 2026-12-18
+MBID 1440: updated expiry_date
+MBID 1447 | expiry_date | OLD: 2026-11-01 | NEW: 2026-12-16
+MBID 1447: updated expiry_date
+MBID 1450 | expiry_date | OLD: 2026-10-16 | NEW: 2026-12-09
+MBID 1450: updated expiry_date
+MBID 1451 | expiry_date | OLD: 2026-10-06 | NEW: 2026-12-24
+MBID 1451: updated expiry_date
+MBID 1463 | expiry_date | OLD: 2026-11-09 | NEW: 2026-12-09
+MBID 1463: updated expiry_date
+MBID 1466 | expiry_date | OLD: 2026-11-01 | NEW: 2026-12-11
+MBID 1466: updated expiry_date
+MBID 1472: identity conflict
+MBID 1478 | expiry_date | OLD: 2026-11-15 | NEW: 2026-12-15
+MBID 1478: updated expiry_date
+MBID 1484 | expiry_date | OLD: 2026-11-25 | NEW: 2026-12-25
+MBID 1484: updated expiry_date
+MBID 1485: invalid age
+MBID 1491 | expiry_date | OLD: 2026-12-01 | NEW: 2026-12-07
+MBID 1491: updated expiry_date
+MBID 1492 | expiry_date | OLD: 2026-11-11 | NEW: 2026-12-12
+MBID 1492: updated expiry_date
+MBID 1502 | expiry_date | OLD: 2026-11-07 | NEW: 2027-01-08
+MBID 1502: updated expiry_date
+MBID 1506 | expiry_date | OLD: 2026-11-13 | NEW: 2026-12-13
+MBID 1506: updated expiry_date
+MBID 1507 | expiry_date | OLD: 2026-09-30 | NEW: 2027-01-02
+MBID 1507 | paid_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1507: updated expiry_date,paid_amount
+MBID 1508 | expiry_date | OLD: 2026-11-27 | NEW: 2026-12-09
+MBID 1508: updated expiry_date
+MBID 1516 | expiry_date | OLD: 2026-11-13 | NEW: 2026-12-13
+MBID 1516: updated expiry_date
+MBID 1523 | expiry_date | OLD: 2026-11-16 | NEW: 2026-12-23
+MBID 1523: updated expiry_date
+MBID 1524 | expiry_date | OLD: 2026-11-22 | NEW: 2026-12-22
+MBID 1524: updated expiry_date
+MBID 1526 | expiry_date | OLD: 2026-11-22 | NEW: 2026-12-28
+MBID 1526 | paid_amount | OLD: 500.0 | NEW: 800.0
+MBID 1526: updated expiry_date,paid_amount
+MBID 1527 | expiry_date | OLD: 2026-12-04 | NEW: 2027-01-08
+MBID 1527: updated expiry_date
+MBID 1528 | expiry_date | OLD: 2026-12-01 | NEW: 2027-01-02
+MBID 1528: updated expiry_date
+MBID 1529 | expiry_date | OLD: 2026-10-09 | NEW: 2026-12-12
+MBID 1529: updated expiry_date
+MBID 1540: invalid age
+MBID 1541: invalid age
+MBID 1541 | expiry_date | OLD: 2026-10-28 | NEW: 2026-12-09
+MBID 1541: updated expiry_date
+MBID 1563: invalid age
+MBID 1565 | expiry_date | OLD: 2026-11-17 | NEW: 2026-12-17
+MBID 1565 | plan_id | OLD: 7 | NEW: 12
+MBID 1565 | paid_amount | OLD: 1000.0 | NEW: 1500.0
+MBID 1565 | due_amount | OLD: 4000.0 | NEW: 0.0
+MBID 1565: updated due_amount,expiry_date,paid_amount,plan_id
+MBID 1566 | expiry_date | OLD: 2026-11-16 | NEW: 2026-12-16
+MBID 1566: updated expiry_date
+MBID 1567 | expiry_date | OLD: 2026-10-28 | NEW: 2027-01-02
+MBID 1567: updated expiry_date
+MBID 1568 | expiry_date | OLD: 2026-11-28 | NEW: 2027-01-02
+MBID 1568: updated expiry_date
+MBID 1571 | expiry_date | OLD: 2026-11-13 | NEW: 2026-12-13
+MBID 1571: updated expiry_date
+MBID 1574: invalid age
+MBID 1576: invalid age
+MBID 1579 | expiry_date | OLD: 2026-12-02 | NEW: 2026-12-14
+MBID 1579: updated expiry_date
+MBID 1583 | expiry_date | OLD: 2026-12-08 | NEW: 2027-01-08
+MBID 1583: updated expiry_date
+MBID 1588 | expiry_date | OLD: 2026-11-12 | NEW: 2026-12-12
+MBID 1588: updated expiry_date
+MBID 1589: invalid age
+MBID 1593: invalid age
+MBID 1593 | expiry_date | OLD: 2026-11-15 | NEW: 2026-12-19
+MBID 1593: updated expiry_date
+MBID 1594 | expiry_date | OLD: 2026-11-14 | NEW: 2026-12-14
+MBID 1594: updated expiry_date
+MBID 1599: invalid age
+MBID 1600 | expiry_date | OLD: 2026-10-21 | NEW: 2027-01-01
+MBID 1600 | paid_amount | OLD: 850.0 | NEW: 0.0
+MBID 1600 | due_amount | OLD: 1150.0 | NEW: 1500.0
+MBID 1600: updated due_amount,expiry_date,paid_amount
+MBID 1605 | expiry_date | OLD: 2026-11-28 | NEW: 2026-12-17
+MBID 1605 | plan_id | OLD: 12 | NEW: 6
+MBID 1605 | paid_amount | OLD: 1500.0 | NEW: 750.0
+MBID 1605: updated expiry_date,paid_amount,plan_id
+MBID 1607 | expiry_date | OLD: 2026-11-28 | NEW: 2027-01-01
+MBID 1607: updated expiry_date
+MBID 1608 | expiry_date | OLD: 2026-11-29 | NEW: 2027-01-01
+MBID 1608: updated expiry_date
+MBID 1609 | expiry_date | OLD: 2026-11-29 | NEW: 2027-01-02
+MBID 1609: updated expiry_date
+MBID 1618: invalid age
+MBID 1620 | expiry_date | OLD: 2026-12-03 | NEW: 2027-01-03
+MBID 1620 | paid_amount | OLD: 1500.0 | NEW: 0.0
+MBID 1620 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1620: updated due_amount,expiry_date,paid_amount
+MBID 1625: invalid age
+MBID 1626: invalid age
+MBID 1628 | expiry_date | OLD: 2026-11-06 | NEW: 2026-12-10
+MBID 1628: updated expiry_date
+MBID 1630 | expiry_date | OLD: 2026-11-13 | NEW: 2026-12-13
+MBID 1630: updated expiry_date
+MBID 1632 | expiry_date | OLD: 2026-11-12 | NEW: 2026-12-12
+MBID 1632: updated expiry_date
+MBID 1637: invalid age
+MBID 1638 | expiry_date | OLD: 2026-11-19 | NEW: 2027-01-07
+MBID 1638 | paid_amount | OLD: 2500.0 | NEW: 1500.0
+MBID 1638: updated expiry_date,paid_amount
+MBID 1639 | expiry_date | OLD: 2026-11-19 | NEW: 2026-12-19
+MBID 1639 | paid_amount | OLD: 2500.0 | NEW: 1500.0
+MBID 1639: updated expiry_date,paid_amount
+MBID 1640 | expiry_date | OLD: 2026-11-19 | NEW: 2026-12-21
+MBID 1640 | paid_amount | OLD: 2000.0 | NEW: 0.0
+MBID 1640 | due_amount | OLD: 6500.0 | NEW: 1500.0
+MBID 1640: updated due_amount,expiry_date,paid_amount
+MBID 1641: invalid age
+MBID 1641 | expiry_date | OLD: 2026-11-07 | NEW: 2026-12-07
+MBID 1641: updated expiry_date
+MBID 1642: invalid age
+MBID 1645 | expiry_date | OLD: 2026-11-24 | NEW: 2026-12-24
+MBID 1645 | paid_amount | OLD: 2500.0 | NEW: 1500.0
+MBID 1645: updated expiry_date,paid_amount
+MBID 1646 | expiry_date | OLD: 2026-11-26 | NEW: 2026-12-26
+MBID 1646 | paid_amount | OLD: 2500.0 | NEW: 1500.0
+MBID 1646: updated expiry_date,paid_amount
+MBID 1647 | name | OLD: HAREESH U G | NEW: HAREESH U J
+MBID 1647 | expiry_date | OLD: 2026-11-26 | NEW: 2026-12-27
+MBID 1647 | paid_amount | OLD: 2500.0 | NEW: 1500.0
+MBID 1647: updated expiry_date,name,paid_amount
+MBID 1650 | expiry_date | OLD: 2026-12-08 | NEW: 2027-01-08
+MBID 1650: updated expiry_date
+MBID 1652 | expiry_date | OLD: 2026-12-02 | NEW: 2027-01-02
+MBID 1652 | paid_amount | OLD: 2500.0 | NEW: 1500.0
+MBID 1652: updated expiry_date,paid_amount
+MBID 1656 | expiry_date | OLD: 2026-12-04 | NEW: 2027-01-08
+MBID 1656: updated expiry_date
+MBID 1657 | expiry_date | OLD: 2026-12-06 | NEW: 2027-01-06
+MBID 1657 | paid_amount | OLD: 2500.0 | NEW: 0.0
+MBID 1657 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1657: updated due_amount,expiry_date,paid_amount
+MBID 1658 | expiry_date | OLD: 2026-12-09 | NEW: 2027-01-09
+MBID 1658 | paid_amount | OLD: 2500.0 | NEW: 0.0
+MBID 1658 | due_amount | OLD: 0.0 | NEW: 1500.0
+MBID 1658: updated due_amount,expiry_date,paid_amount
+MBID 1660: new member candidate
+MBID 1661: new member candidate
+MBID 1662: new member candidate
+MBID 1663: new member candidate
+MBID 1664: new member candidate
+MBID 1665: new member candidate
+MBID 1666: new member candidate
+MBID 1667: new member candidate
+MBID 1668: new member candidate
+MBID 1669: new member candidate
+MBID 1670: new member candidate
+MBID 1671: new member candidate
+MBID 1672: new member candidate
+MBID 1673: new member candidate
+MBID 1674: new member candidate
+MBID 1675: new member candidate
+MBID 1676: new member candidate
+MBID 1677: new member candidate
+MBID 1678: new member candidate
+MBID 1679: new member candidate
+MBID 1680: new member candidate
+MBID 1682: new member candidate
+MBID 1683: new member candidate
+MBID 1684: new member candidate
+MBID 1685: new member candidate
+MBID 1686: new member candidate
+MBID 1687: new member candidate
+{'unsafe or duplicate member row': 28, 'conflict expiry_date': 1, 'updated paid_amount': 1, 'members changed': 165, 'unchanged or skipped': 1275, 'updated expiry_date': 108, 'updated age,expiry_date,gender': 5, 'updated expiry_date,plan_id': 1, 'updated expiry_date,paid_amount,plan_id': 9, 'updated age,expiry_date': 1, 'updated age,expiry_date,gender,paid_amount,plan_id': 1, 'updated due_amount,expiry_date,paid_amount': 12, 'updated age,gender,location': 1, 'updated expiry_date,paid_amount': 15, 'invalid phone': 1, 'updated due_amount,expiry_date,paid_amount,plan_id': 3, 'updated expiry_date,phone': 1, 'updated age,due_amount,expiry_date,gender,name,plan_id': 1, 'updated age,expiry_date,gender,phone': 1, 'updated age,gender': 2, 'updated age,expiry_date,gender,paid_amount': 1, 'invalid age': 18, 'updated phone': 1, 'identity conflict': 1, 'updated expiry_date,name,paid_amount': 1, 'new member candidate': 27}
+PREVIEW ONLY — no database writes

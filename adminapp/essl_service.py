@@ -228,6 +228,24 @@ def sync_essl_employees(tenant=None):
     }
 
 
+def block_essl_user(employee_code, serial_number):
+
+    return set_biometric_user_access(
+        employee_code=employee_code,
+        serial_number=serial_number,
+        block=True,
+    )
+
+
+def unblock_essl_user(employee_code, serial_number):
+
+    return set_biometric_user_access(
+        employee_code=employee_code,
+        serial_number=serial_number,
+        block=False,
+    )
+
+
 def add_essl_employee(
     employee_code,
     employee_name,
@@ -258,6 +276,46 @@ def add_essl_employee(
     if not result:
         raise RuntimeError(
             "eSSL returned an empty UpdateEmployee response."
+        )
+
+    return result
+
+# =====================================================
+# BLOCK / UNBLOCK BIOMETRIC USER
+# =====================================================
+
+def set_biometric_user_access(
+    employee_code,
+    serial_number,
+    block=True,
+):
+    """
+    Request blocking or unblocking of a biometric user.
+
+    block=True  -> Restrict access
+    block=False -> Restore access
+    """
+
+    if not employee_code:
+        raise ValueError("Employee code is required.")
+
+    if not serial_number:
+        raise ValueError("Device serial number is required.")
+
+    result = call_essl(
+        "DeviceCommand_BlockUnBlockUser",
+        {
+            "UserName": settings.ESSL_USERNAME,
+            "Password": settings.ESSL_PASSWORD,
+            "DeviceSerialNumber": str(serial_number),
+            "EmployeeCode": str(employee_code),
+            "BlockUser": "true" if block else "false",
+        },
+    )
+
+    if not result:
+        raise RuntimeError(
+            "eSSL returned an empty block/unblock response."
         )
 
     return result

@@ -116,6 +116,15 @@ class Member(TenantBaseModel):
         ("advanced", "Advanced"),
     ],blank=True,default="",)
     membership_start_date = models.DateField(null=True,blank=True,help_text="Start date of the current membership cycle")
+    is_deleted = models.BooleanField(
+    default=False,
+    db_index=True
+    )
+
+    deleted_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
 
 from django.db import models
 from django.core.exceptions import ValidationError
@@ -278,17 +287,47 @@ class BiometricDevice(TenantBaseModel):
 
     
 class Payment(TenantBaseModel):
-    member = models.ForeignKey(Member,on_delete=models.CASCADE,null=True,blank=True)
-    staff = models.ForeignKey(Staffs,on_delete=models.CASCADE,null=True,blank=True)
+
+    member = models.ForeignKey(
+        Member,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True
+    )
+
+    staff = models.ForeignKey(
+        Staffs,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True
+    )
+
     PAYMENT_METHOD_CHOICES = [
         ("Cash", "Cash"),
         ("Card", "Card"),
         ("UPI", "UPI"),
-        ("Wallet", " Wallet"),]
-    amount = models.DecimalField(max_digits=10, decimal_places=2)
+        ("Wallet", " Wallet"),
+    ]
+
+    amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2
+    )
+
     payment_date = models.DateField()
-    payment_method = models.CharField(max_length=50,choices=PAYMENT_METHOD_CHOICES,blank=True,null=True)
-    payment_type = models.CharField(max_length=100,blank=True,null=True)
+
+    payment_method = models.CharField(
+        max_length=50,
+        choices=PAYMENT_METHOD_CHOICES,
+        blank=True,
+        null=True
+    )
+
+    payment_type = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True
+    )
 
 class Expense(TenantBaseModel):
 

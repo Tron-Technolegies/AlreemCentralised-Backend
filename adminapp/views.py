@@ -11,7 +11,7 @@ from django.contrib.auth import authenticate
 from django.shortcuts import get_object_or_404
 from django.db.models import BigIntegerField, Sum
 from django.contrib.auth import get_user_model
-
+from decimal import Decimal, InvalidOperation
 User = get_user_model()
 
 from django.http import JsonResponse
@@ -596,12 +596,13 @@ def create_member(request):
         if Member.objects.filter(
             tenant=tenant,
             branch=branch,
-            phone=phone
+            phone=phone,
+            is_deleted=False
         ).exists():
             return JsonResponse(
                 {"error": "Mobile number already exists in this branch"},
                 status=400
-            )
+    )
 
         # -------------------------------------------------
         # Email validation
@@ -610,7 +611,8 @@ def create_member(request):
         if email and Member.objects.filter(
             tenant=tenant,
             branch=branch,
-            email__iexact=email
+            email__iexact=email,
+            is_deleted=False
         ).exists():
             return JsonResponse(
                 {"error": "Email already exists in this branch"},
@@ -747,11 +749,18 @@ def create_member(request):
         # -------------------------------------------------
 
         try:
-            paid_amount = float(
-                request.POST.get("paid_amount") or 0
+            paid_amount = Decimal(
+                str(request.POST.get("paid_amount") or 0)
             )
 
-        except ValueError:
+            if not paid_amount.is_finite():
+                raise ValueError("Invalid paid amount")
+
+            paid_amount = paid_amount.quantize(
+                Decimal("0.01")
+            )
+
+        except (InvalidOperation, ValueError, TypeError):
             return JsonResponse(
                 {"error": "Invalid paid amount"},
                 status=400
@@ -767,23 +776,39 @@ def create_member(request):
         # Plan amount
         # -------------------------------------------------
 
-        plan_amount = float(
-            plan.price or 0
-        )
+        plan_amount = Decimal(
+            str(plan.price or 0)
+        ).quantize(Decimal("0.01"))
 
         if paid_amount > plan_amount:
             return JsonResponse(
-                {
-                    "error":
-                    "Paid amount cannot exceed plan price"
-                },
+                {"error": "Paid amount cannot exceed plan price"},
                 status=400
             )
 
         due_amount = max(
             plan_amount - paid_amount,
-            0
+            Decimal("0.00")
         )
+
+        # -------------------------------------------------
+        # Payment method
+        # -------------------------------------------------
+
+        payment_method = str(
+            request.POST.get("payment_method") or ""
+        ).strip().lower()
+
+        if paid_amount > 0 and payment_method not in [
+            "cash",
+            "upi",
+            "card",
+            "bank"
+        ]:
+            return JsonResponse(
+                {"error": "Valid payment method is required"},
+                status=400
+            )
 
         # -------------------------------------------------
         # Photo
@@ -792,98 +817,127 @@ def create_member(request):
         photo = request.FILES.get("photo")
 
         # -------------------------------------------------
-        # Create member
+        # Create member and record initial payment
         # -------------------------------------------------
 
-        member = Member.objects.create(
+        with transaction.atomic():
 
-            # Tenant is ALWAYS taken from authenticated user
-            tenant=tenant,
+            member = Member.objects.create(
 
-            id=next_id,
+                tenant=tenant,
 
-            name=request.POST.get("name"),
+                id=next_id,
 
-            phone=phone,
+                name=request.POST.get("name"),
 
-            email=email,
+                phone=phone,
 
-            plan=plan,
+                email=email,
 
-            branch=branch,
-            join_date=join_date,
-            membership_start_date=join_date,
-            photo=photo,
-            height=height,
-            weight=weight,
-            bmi=bmi,
-            goal=goal,
-            food_category=food_category,
-            age=request.POST.get("age"),
-            blood_group=request.POST.get(
-                "blood_group"
-            ),
+                plan=plan,
 
-            location=request.POST.get(
-                "location"
-            ),
+                branch=branch,
 
-            adhaar_number=request.POST.get(
-                "adhaar_number"
-            ),
+                join_date=join_date,
 
-            gender=request.POST.get(
-                "gender"
-            ),
+                membership_start_date=join_date,
 
-            paid_amount=paid_amount,
+                photo=photo,
 
-            due_amount=due_amount,
+                height=height,
 
-            expiry_date=expiry_date,
+                weight=weight,
 
-            status="Active",
-        )
+                bmi=bmi,
 
-        # return JsonResponse(
-        #     {
-        #         "message": "Member created successfully",
-        #         "member_id": member.id,
-        #     },
-        #     status=201
-        # )
+                goal=goal,
 
-        # try:
-        #     mapping = create_member_biometric_mapping(member)
-        #     register_member_in_essl(mapping)
+                food_category=food_category,
 
-        #     biometric_status = "registered"
-        #     biometric_message = "Member registered successfully in eBioServer."
+                age=request.POST.get("age"),
 
-        # except Exception as biometric_error:
-        #     biometric_status = "pending"
-        #     biometric_message = (
-        #         "Member created, but biometric registration failed. "
-        #         "Please retry later."
-        #     )
-        #     print(f"eSSL registration error: {biometric_error}", flush=True)
+                blood_group=request.POST.get("blood_group"),
+
+                location=request.POST.get("location"),
+
+                adhaar_number=request.POST.get("adhaar_number"),
+
+                gender=request.POST.get("gender"),
+
+                paid_amount=float(paid_amount),
+
+                due_amount=float(due_amount),
+
+                expiry_date=expiry_date,
+
+                status="Active",
+
+                is_deleted=False,
+
+                deleted_at=None
+            )
+
+            # -------------------------------------------------
+            # Record initial membership income
+            # -------------------------------------------------
+
+            income = None
+
+            if paid_amount > 0:
+
+                income = Income.objects.create(
+
+                    tenant=tenant,
+
+                    member=member,
+
+                    branch=branch,
+
+                    title="Membership",
+
+                    name=member.name,
+
+                    phone=member.phone,
+
+                    category="membership",
+
+                    amount=paid_amount,
+
+                    payment_method=payment_method,
+
+                    description=(
+                        f"Initial membership payment "
+                        f"received from {member.name}"
+                    ),
+
+                    is_system_generated=True
+                )
+
+        # -------------------------------------------------
+        # Response
+        # -------------------------------------------------
 
         return JsonResponse(
             {
                 "message": "Member created successfully",
                 "member_id": member.id,
-                # "biometric_status": biometric_status,
-                # "biometric_message": biometric_message,
+                "member_name": member.name,
+                "paid_amount": member.paid_amount,
+                "due_amount": member.due_amount,
+                "income_id": income.id if income else None,
+                "payment_method": (
+                    payment_method if income else None
+                ),
+                "payment_completed": (
+                    due_amount == Decimal("0.00")
+                )
             },
             status=201
         )
 
     except Exception as e:
-
         return JsonResponse(
-            {
-                "error": str(e)
-            },
+            {"error": str(e)},
             status=500
         )
 
@@ -951,10 +1005,10 @@ def get_members(request):
         Member.objects
         .filter(
             tenant=tenant,
+            is_deleted=False,
             **get_branch_filter(request, tenant)
         )
         .select_related("plan", "branch")
-        # .order_by("-id")
         .order_by("-mbid")
     )
 
@@ -1045,7 +1099,6 @@ def get_members(request):
 
             "id": member.id,
             "mbid": member.mbid,
-            "name": member.name,
             "name": member.name,
             "phone": member.phone,
             "email": member.email,
@@ -1145,6 +1198,7 @@ def get_member(request, member_id):
         ).get(
             id=member_id,
             tenant=tenant,
+            is_deleted=False,
             **get_branch_filter(
                 request,
                 tenant
@@ -1306,310 +1360,491 @@ def update_member(request, member_id):
         )
 
     try:
-        # -------------------------------------------------
-        # Get member inside current tenant + branch
-        # -------------------------------------------------
 
-        member = Member.objects.get(
-            id=member_id,
-            tenant=tenant,
-            **get_branch_filter(request, tenant)
-        )
+        with transaction.atomic():
 
-        # -------------------------------------------------
-        # Inputs
-        # -------------------------------------------------
+            # -------------------------------------------------
+            # Get member and lock record
+            # -------------------------------------------------
 
-        name = request.data.get("name", member.name)
-
-        phone = request.data.get("phone", member.phone)
-
-        email = request.data.get("email", member.email)
-
-        plan_id = request.data.get("plan")
-
-        join_date_str = request.data.get("join_date")
-
-        goal = request.data.get("goal", member.goal)
-
-        food_category = request.data.get(
-            "food_category",
-            member.food_category
-        )
-
-        # -------------------------------------------------
-        # Phone validation
-        # -------------------------------------------------
-
-        phone = str(phone).strip()
-
-        if not (phone.isdigit() and len(phone) == 10):
-            return JsonResponse(
-                {"error": "Enter a valid 10-digit mobile number"},
-                status=400
+            member = Member.objects.select_for_update().get(
+                id=member_id,
+                tenant=tenant,
+                is_deleted=False,
+                **get_branch_filter(request, tenant)
             )
 
-        if Member.objects.filter(
-            tenant=tenant,
-            phone=phone
-        ).exclude(id=member.id).exists():
+            # -------------------------------------------------
+            # Inputs
+            # -------------------------------------------------
 
-            return JsonResponse(
-                {"error": "Mobile number already exists"},
-                status=400
+            name = request.data.get("name", member.name)
+            phone = request.data.get("phone", member.phone)
+            email = request.data.get("email", member.email)
+
+            plan_id = request.data.get("plan")
+            join_date_str = request.data.get("join_date")
+
+            goal = request.data.get("goal", member.goal)
+
+            food_category = request.data.get(
+                "food_category",
+                member.food_category
             )
 
-        # -------------------------------------------------
-        # Email validation
-        # -------------------------------------------------
+            # -------------------------------------------------
+            # Phone validation
+            # -------------------------------------------------
 
-        if email:
+            phone = str(phone).strip()
 
-            email = str(email).strip().lower()
+            if not (phone.isdigit() and len(phone) == 10):
+                return JsonResponse(
+                    {"error": "Enter a valid 10-digit mobile number"},
+                    status=400
+                )
 
             if Member.objects.filter(
                 tenant=tenant,
-                email=email
+                phone=phone,
+                is_deleted=False
             ).exclude(id=member.id).exists():
 
                 return JsonResponse(
-                    {"error": "Email already exists"},
+                    {"error": "Mobile number already exists"},
                     status=400
                 )
 
-        # -------------------------------------------------
-        # Plan
-        # -------------------------------------------------
+            # -------------------------------------------------
+            # Email validation
+            # -------------------------------------------------
 
-        selected_plan = member.plan
+            if email:
 
-        if plan_id:
+                email = str(email).strip().lower()
 
-            try:
-                selected_plan = Plan.objects.get(
-                    id=plan_id,
-                    tenant=tenant
-                )
+                if Member.objects.filter(
+                    tenant=tenant,
+                    email__iexact=email,
+                    is_deleted=False
+                ).exclude(id=member.id).exists():
 
-            except Plan.DoesNotExist:
+                    return JsonResponse(
+                        {"error": "Email already exists"},
+                        status=400
+                    )
+
+            else:
+                email = None
+
+            # -------------------------------------------------
+            # Validate plan
+            # -------------------------------------------------
+
+            selected_plan = member.plan
+
+            if plan_id:
+
+                try:
+                    selected_plan = Plan.objects.get(
+                        id=plan_id,
+                        tenant=tenant
+                    )
+
+                except (Plan.DoesNotExist, ValueError, TypeError):
+
+                    return JsonResponse(
+                        {"error": "Invalid plan selected"},
+                        status=400
+                    )
+
+            if selected_plan is None:
+
                 return JsonResponse(
-                    {"error": "Invalid plan selected"},
+                    {"error": "Please select a membership plan"},
                     status=400
                 )
 
-        if selected_plan is None:
-            return JsonResponse(
-                {
-                    "error": "This member has no membership plan. Please select a plan."
-                },
-                status=400
-            )
+            # Prevent changing an existing membership plan
+            # through a normal member update.
 
-        # -------------------------------------------------
-        # Join date
-        # -------------------------------------------------
-
-        if join_date_str:
-
-            try:
-                join_date = datetime.strptime(
-                    str(join_date_str),
-                    "%Y-%m-%d"
-                ).date()
-
-            except ValueError:
+            if (
+                member.plan_id is not None
+                and selected_plan.id != member.plan_id
+            ):
                 return JsonResponse(
-                    {"error": "Invalid join date"},
+                    {
+                        "error": (
+                            "Use the Renew Membership option "
+                            "to change the membership plan."
+                        )
+                    },
                     status=400
                 )
 
-        else:
+            # -------------------------------------------------
+            # Join date
+            # -------------------------------------------------
+
             join_date = member.join_date
 
-            if isinstance(join_date, str):
+            if join_date_str:
+
                 try:
+
                     join_date = datetime.strptime(
-                        join_date,
+                        str(join_date_str),
                         "%Y-%m-%d"
                     ).date()
 
                 except ValueError:
-                    join_date = None
 
-        # -------------------------------------------------
-        # Height / Weight / BMI
-        # -------------------------------------------------
+                    return JsonResponse(
+                        {"error": "Invalid join date"},
+                        status=400
+                    )
 
-        try:
-            weight = float(
-                request.data.get(
-                    "weight",
-                    member.weight or 0
-                ) or 0
+            # -------------------------------------------------
+            # Height / Weight / BMI
+            # -------------------------------------------------
+
+            try:
+
+                weight = float(
+                    request.data.get(
+                        "weight",
+                        member.weight or 0
+                    ) or 0
+                )
+
+                height = float(
+                    request.data.get(
+                        "height",
+                        member.height or 0
+                    ) or 0
+                )
+
+            except (ValueError, TypeError):
+
+                return JsonResponse(
+                    {"error": "Invalid height or weight"},
+                    status=400
+                )
+
+            bmi = member.bmi
+
+            if height > 0 and weight > 0:
+
+                height_m = height / 100
+
+                bmi = round(
+                    weight / (height_m * height_m),
+                    2
+                )
+
+            # -------------------------------------------------
+            # Current payment balance
+            # -------------------------------------------------
+
+            try:
+
+                previous_paid = Decimal(
+                    str(member.paid_amount or 0)
+                )
+
+                previous_due = Decimal(
+                    str(member.due_amount or 0)
+                )
+
+                paid_amount = Decimal(
+                    str(
+                        request.data.get(
+                            "paid_amount",
+                            member.paid_amount or 0
+                        ) or 0
+                    )
+                )
+
+                plan_amount = Decimal(
+                    str(selected_plan.price or 0)
+                )
+
+                if not all(
+                    value.is_finite()
+                    for value in [
+                        previous_paid,
+                        previous_due,
+                        paid_amount,
+                        plan_amount
+                    ]
+                ):
+                    raise ValueError("Invalid amount")
+
+                previous_paid = previous_paid.quantize(
+                    Decimal("0.01")
+                )
+
+                previous_due = previous_due.quantize(
+                    Decimal("0.01")
+                )
+
+                paid_amount = paid_amount.quantize(
+                    Decimal("0.01")
+                )
+
+                plan_amount = plan_amount.quantize(
+                    Decimal("0.01")
+                )
+
+            except (InvalidOperation, ValueError, TypeError):
+
+                return JsonResponse(
+                    {"error": "Invalid payment amount"},
+                    status=400
+                )
+
+            # -------------------------------------------------
+            # Validate payment
+            # -------------------------------------------------
+
+            if paid_amount < 0:
+
+                return JsonResponse(
+                    {"error": "Paid amount cannot be negative"},
+                    status=400
+                )
+
+            if paid_amount < previous_paid:
+
+                return JsonResponse(
+                    {
+                        "error": (
+                            "Paid amount cannot be less than "
+                            "the previously recorded amount."
+                        )
+                    },
+                    status=400
+                )
+
+            # -------------------------------------------------
+            # Calculate additional payment
+            # -------------------------------------------------
+
+            additional_payment = paid_amount - previous_paid
+
+            if additional_payment > previous_due:
+
+                return JsonResponse(
+                    {
+                        "error": (
+                            f"Additional payment cannot exceed "
+                            f"the outstanding amount of ₹{previous_due}"
+                        )
+                    },
+                    status=400
+                )
+
+            # Preserve the current membership's agreed balance,
+            # even if the plan price was subsequently edited.
+
+            due_amount = max(
+                previous_due - additional_payment,
+                Decimal("0.00")
             )
 
-            height = float(
-                request.data.get(
-                    "height",
-                    member.height or 0
-                ) or 0
+            # -------------------------------------------------
+            # Payment method
+            # -------------------------------------------------
+
+            payment_method = str(
+                request.data.get("payment_method") or ""
+            ).strip().lower()
+
+            if additional_payment > 0:
+
+                if payment_method not in [
+                    "cash",
+                    "upi",
+                    "card",
+                    "bank"
+                ]:
+
+                    return JsonResponse(
+                        {"error": "Please select a valid payment method"},
+                        status=400
+                    )
+
+            # -------------------------------------------------
+            # Preserve existing expiry date
+            # -------------------------------------------------
+
+            expiry_date = member.expiry_date
+
+            # Only calculate an expiry date when the member
+            # does not already have one.
+
+            if expiry_date is None and join_date:
+
+                try:
+
+                    parsed_join_date = datetime.strptime(
+                        str(join_date),
+                        "%Y-%m-%d"
+                    ).date()
+
+                    duration = int(selected_plan.duration or 0)
+
+                    if duration <= 0:
+                        raise ValueError("Invalid duration")
+
+                    expiry_date = (
+                        parsed_join_date +
+                        timedelta(days=duration)
+                    )
+
+                except (ValueError, TypeError):
+
+                    return JsonResponse(
+                        {"error": "Invalid membership date or duration"},
+                        status=400
+                    )
+
+            # -------------------------------------------------
+            # Update member fields
+            # -------------------------------------------------
+
+            member.name = name
+            member.phone = phone
+            member.email = email
+
+            member.plan = selected_plan
+
+            member.height = height
+            member.weight = weight
+            member.bmi = bmi
+
+            member.goal = goal
+            member.food_category = food_category
+
+            member.age = request.data.get(
+                "age",
+                member.age
             )
 
-        except (ValueError, TypeError):
-            return JsonResponse(
-                {"error": "Invalid height or weight"},
-                status=400
+            member.blood_group = request.data.get(
+                "blood_group",
+                member.blood_group
             )
 
-        bmi = member.bmi
-
-        if height > 0 and weight > 0:
-            height_m = height / 100
-
-            bmi = round(
-                weight / (height_m * height_m),
-                2
+            member.location = request.data.get(
+                "location",
+                member.location
             )
 
-        # -------------------------------------------------
-        # Paid amount
-        # -------------------------------------------------
-
-        try:
-            paid_amount = float(
-                request.data.get(
-                    "paid_amount",
-                    member.paid_amount or 0
-                ) or 0
+            member.adhaar_number = request.data.get(
+                "adhaar_number",
+                member.adhaar_number
             )
 
-        except (ValueError, TypeError):
-            return JsonResponse(
-                {"error": "Invalid paid amount"},
-                status=400
+            member.gender = request.data.get(
+                "gender",
+                member.gender
             )
 
-        if paid_amount < 0:
-            return JsonResponse(
-                {"error": "Paid amount cannot be negative"},
-                status=400
-            )
+            # -------------------------------------------------
+            # Update payment balance
+            # -------------------------------------------------
 
-        # -------------------------------------------------
-        # Plan amount
-        # -------------------------------------------------
+            member.paid_amount = float(paid_amount)
+            member.due_amount = float(due_amount)
 
-        plan_amount = float(selected_plan.price or 0)
+            if join_date:
+                member.join_date = str(join_date)
 
-        if paid_amount > plan_amount:
-            return JsonResponse(
-                {"error": "Paid amount cannot exceed plan price"},
-                status=400
-            )
+            member.expiry_date = expiry_date
 
-        due_amount = max(plan_amount - paid_amount, 0)
+            # -------------------------------------------------
+            # Preserve existing photo
+            # -------------------------------------------------
 
-        # -------------------------------------------------
-        # Expiry date
-        # -------------------------------------------------
+            new_photo = request.FILES.get("photo")
 
-        expiry_date = member.expiry_date
+            if new_photo:
+                member.photo = new_photo
 
-        if join_date and selected_plan:
+            # -------------------------------------------------
+            # Save member
+            # -------------------------------------------------
 
-            duration = int(selected_plan.duration or 0)
+            member.save()
 
-            expiry_date = (
-                join_date + timedelta(days=duration)
-            )
+            # -------------------------------------------------
+            # Record only additional payment as income
+            # -------------------------------------------------
 
-        # -------------------------------------------------
-        # Update member fields
-        # -------------------------------------------------
+            income = None
 
-        member.name = name
-        member.phone = phone
-        member.email = email
+            if additional_payment > 0:
 
-        member.plan = selected_plan
+                income = Income.objects.create(
+                    tenant=tenant,
+                    member=member,
+                    branch=member.branch,
+                    title="Membership",
+                    name=member.name,
+                    phone=member.phone,
+                    category="membership",
+                    amount=additional_payment,
+                    payment_method=payment_method,
+                    description=(
+                        f"Membership payment received "
+                        f"from {member.name}"
+                    ),
+                    is_system_generated=True
+                )
 
-        member.height = height
-        member.weight = weight
-        member.bmi = bmi
+            # -------------------------------------------------
+            # Response
+            # -------------------------------------------------
 
-        member.goal = goal
-        member.food_category = food_category
-
-        member.age = request.data.get(
-            "age",
-            member.age
-        )
-
-        member.blood_group = request.data.get(
-            "blood_group",
-            member.blood_group
-        )
-
-        member.location = request.data.get(
-            "location",
-            member.location
-        )
-
-        member.adhaar_number = request.data.get(
-            "adhaar_number",
-            member.adhaar_number
-        )
-
-        member.gender = request.data.get(
-            "gender",
-            member.gender
-        )
-
-        member.paid_amount = paid_amount
-        member.due_amount = due_amount
-
-        if join_date:
-            member.join_date = join_date
-
-        member.expiry_date = expiry_date
-
-        # -------------------------------------------------
-        # PHOTO HANDLING - IMPORTANT FOR EXCEL IMPORT
-        # -------------------------------------------------
-
-        new_photo = request.FILES.get("photo")
-
-        if new_photo:
-            # Replace existing imported photo only
-            # when a new photo is uploaded.
-            member.photo = new_photo
-
-        # If no new photo is uploaded, preserve
-        # the existing Excel-imported Cloudinary image.
-
-        # -------------------------------------------------
-        # Save
-        # -------------------------------------------------
-
-        member.save()
-
-        return JsonResponse(
-            {
+            response_data = {
                 "message": "Member updated successfully",
                 "member_id": member.id,
+                "member_name": member.name,
+
+                "paid_amount": member.paid_amount,
+                "due_amount": member.due_amount,
+
+                "additional_payment": float(
+                    additional_payment
+                ),
+
+                "income_id": income.id if income else None,
+
+                "payment_completed": due_amount <= 0,
+
+                "expiry_date": (
+                    member.expiry_date.isoformat()
+                    if member.expiry_date
+                    else None
+                ),
+
                 "photo": (
                     member.photo.url
                     if member.photo
                     else None
                 )
-            },
+            }
+
+        return JsonResponse(
+            response_data,
             status=200
         )
 
     except Member.DoesNotExist:
 
         return JsonResponse(
-            {"error": "Member not found"},
+            {"error": "Member not found or access denied"},
             status=404
         )
 
@@ -1620,6 +1855,8 @@ def update_member(request, member_id):
             status=500
         )
 
+from django.utils import timezone
+
 
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
@@ -1628,7 +1865,6 @@ def delete_member(request, member_id):
     tenant = get_tenant(request)
 
     if tenant is None:
-
         return JsonResponse(
             {
                 "error":
@@ -1637,12 +1873,8 @@ def delete_member(request, member_id):
             status=403
         )
 
-    # -------------------------------------------------
     # STAFF cannot delete members
-    # -------------------------------------------------
-
     if request.user.role == "STAFF":
-
         return JsonResponse(
             {
                 "error":
@@ -1651,19 +1883,14 @@ def delete_member(request, member_id):
             status=403
         )
 
-    # -------------------------------------------------
-    # Only TENANT_ADMIN and BRANCH_ADMIN can delete
-    # -------------------------------------------------
-
+    # Only authorized admins
     if request.user.role not in [
         "TENANT_ADMIN",
         "BRANCH_ADMIN"
     ]:
-
         return JsonResponse(
             {
-                "error":
-                "Permission denied"
+                "error": "Permission denied"
             },
             status=403
         )
@@ -1673,6 +1900,7 @@ def delete_member(request, member_id):
         member = Member.objects.get(
             id=member_id,
             tenant=tenant,
+            is_deleted=False,
             **get_branch_filter(
                 request,
                 tenant
@@ -1689,7 +1917,19 @@ def delete_member(request, member_id):
             status=404
         )
 
-    member.delete()
+    # -------------------------------------------------
+    # SOFT DELETE MEMBER
+    # -------------------------------------------------
+
+    member.is_deleted = True
+    member.deleted_at = timezone.now()
+
+    member.save(
+        update_fields=[
+            "is_deleted",
+            "deleted_at",
+        ]
+    )
 
     return JsonResponse(
         {
@@ -1995,7 +2235,10 @@ def get_branches(request):
         branches = branches.filter(id=request.user.branch_id)
 
     elif request.user.role != "TENANT_ADMIN":
-        return JsonResponse({"error": "Permission denied"}, status=403)
+        return JsonResponse(
+            {"error": "Permission denied"},
+            status=403,
+        )
 
     branch_data = list(
         branches.order_by("id").values(
@@ -2006,6 +2249,7 @@ def get_branches(request):
             "phone",
             "capacity",
             "tenant_id",
+            "is_active",
         )
     )
 
@@ -2098,7 +2342,10 @@ def update_branch(request, branch_id):
             tenant=tenant,
         )
     except Branch.DoesNotExist:
-        return JsonResponse({"error": "Branch not found"}, status=404)
+        return JsonResponse(
+            {"error": "Branch not found"},
+            status=404,
+        )
 
     if request.user.role == "BRANCH_ADMIN":
         if request.user.branch_id != branch.id:
@@ -2111,39 +2358,71 @@ def update_branch(request, branch_id):
 
     if "name" in data:
         name = str(data.get("name", "")).strip()
+
         if not name:
             return JsonResponse(
                 {"error": "Branch name cannot be empty"},
                 status=400,
             )
+
         branch.name = name
 
     if "location" in data:
         branch.location = str(data.get("location", "")).strip()
 
     if "manager_name" in data:
-        branch.manager_name = str(data.get("manager_name", "")).strip()
+        branch.manager_name = str(
+            data.get("manager_name", "")
+        ).strip()
 
     if "phone" in data:
         phone = str(data.get("phone", "")).strip()
+
         if not phone.isdigit() or len(phone) != 10:
             return JsonResponse(
                 {"error": "Enter a valid 10-digit mobile number"},
                 status=400,
             )
+
         branch.phone = phone
 
     if "capacity" in data:
         try:
             capacity = int(data.get("capacity"))
+
             if capacity <= 0:
                 raise ValueError
+
         except (TypeError, ValueError):
             return JsonResponse(
                 {"error": "Capacity must be a positive whole number"},
                 status=400,
             )
+
         branch.capacity = capacity
+
+    # ==========================================
+    # UPDATE BRANCH ACTIVE / INACTIVE STATUS
+    # ==========================================
+
+    if "is_active" in data:
+
+        is_active = data.get("is_active")
+
+        if isinstance(is_active, bool):
+            branch.is_active = is_active
+
+        elif str(is_active).strip().lower() in ["true", "1"]:
+            branch.is_active = True
+
+        elif str(is_active).strip().lower() in ["false", "0"]:
+            branch.is_active = False
+
+        else:
+            return JsonResponse(
+                {"error": "Invalid branch status"},
+                status=400,
+            )
 
     branch.save()
 
@@ -2157,11 +2436,11 @@ def update_branch(request, branch_id):
                 "manager_name": branch.manager_name,
                 "phone": branch.phone,
                 "capacity": branch.capacity,
+                "is_active": branch.is_active,
             },
         },
         status=200,
     )
-
 
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
@@ -2430,6 +2709,7 @@ def get_dashboard_stats(request):
 
     member_qs = Member.objects.filter(
         tenant=tenant,
+        is_deleted=False,
         **branch_filter
     ).select_related(
         "plan",
@@ -3204,10 +3484,19 @@ def get_dashboard_stats(request):
 
 
 
+from django.db.models import Q
+from django.utils import timezone
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_payments(request):
+
     tenant = get_tenant(request)
+
+    # -------------------------------------------------
+    # Tenant validation
+    # -------------------------------------------------
 
     if tenant is None:
         return JsonResponse(
@@ -3215,23 +3504,30 @@ def get_payments(request):
             status=403
         )
 
-    # -----------------------------------------
-    # Payment filtering
-    # -----------------------------------------
+    # -------------------------------------------------
+    # Membership payment records
+    # Include soft-deleted members for payment history
+    # -------------------------------------------------
 
     payments = (
-        Payment.objects
+        Income.objects
         .filter(
-            tenant=tenant
+            tenant=tenant,
+            category="membership"
         )
         .select_related(
             "member",
             "member__plan",
-            "member__branch"
+            "member__branch",
+            "branch"
         )
+        .order_by("-date", "-id")
     )
 
-    # BRANCH_ADMIN / STAFF → only own branch
+    # -------------------------------------------------
+    # Branch restriction
+    # -------------------------------------------------
+
     if request.user.role in ["BRANCH_ADMIN", "STAFF"]:
 
         if not request.user.branch_id:
@@ -3241,8 +3537,24 @@ def get_payments(request):
             )
 
         payments = payments.filter(
-            member__branch_id=request.user.branch_id
+            Q(branch_id=request.user.branch_id)
+            |
+            Q(
+                branch__isnull=True,
+                member__branch_id=request.user.branch_id
+            )
         )
+
+    elif request.user.role != "TENANT_ADMIN":
+
+        return JsonResponse(
+            {"error": "Permission denied"},
+            status=403
+        )
+
+    # -------------------------------------------------
+    # Response data
+    # -------------------------------------------------
 
     data = []
 
@@ -3250,47 +3562,67 @@ def get_payments(request):
 
         member = payment.member
 
-        # -----------------------------------------
-        # Calculate total paid for this member
-        # -----------------------------------------
+        # -------------------------------------------------
+        # Plan information
+        # -------------------------------------------------
+
+        plan = member.plan if member else None
+
+        # -------------------------------------------------
+        # Branch information
+        # Prefer original transaction branch
+        # -------------------------------------------------
+
+        branch = payment.branch
+
+        if branch is None and member:
+            branch = member.branch
+
+        # -------------------------------------------------
+        # Current membership payment details
+        # -------------------------------------------------
 
         total_paid = (
-            Payment.objects
-            .filter(
-                tenant=tenant,
-                member=member
-            )
-            .aggregate(
-                total=Sum("amount")
-            )["total"]
-            or 0
+            float(member.paid_amount or 0)
+            if member
+            else None
         )
 
-        # -----------------------------------------
-        # Plan price
-        # -----------------------------------------
-
-        plan_fee = (
-            member.plan.price
-            if member.plan
-            else 0
+        due_amount = (
+            float(member.due_amount or 0)
+            if member
+            else None
         )
 
-        # -----------------------------------------
-        # Remaining amount
-        # -----------------------------------------
+        # -------------------------------------------------
+        # Member deletion status
+        # -------------------------------------------------
 
-        due_amount = max(
-            float(plan_fee) - float(total_paid),
-            0
+        is_deleted = (
+            member.is_deleted
+            if member
+            else True
         )
+
+        # -------------------------------------------------
+        # Response
+        # -------------------------------------------------
 
         data.append({
+
             "id": payment.id,
 
-            "member_id": member.id,
+            "member_id": (
+                member.id
+                if member
+                else None
+            ),
 
-            "member_name": member.name,
+            "member_name": (
+                payment.name
+                or (member.name if member else None)
+                or "Deleted Member"
+            ),
 
             "amount_paid": payment.amount,
 
@@ -3300,36 +3632,47 @@ def get_payments(request):
 
             "plan": (
                 {
-                    "id": member.plan.id,
-                    "name": member.plan.name,
-                    "price": member.plan.price,
+                    "id": plan.id,
+                    "name": plan.name,
+                    "price": plan.price,
                 }
-                if member.plan
+                if plan
                 else None
             ),
 
             "branch": (
                 {
-                    "id": member.branch.id,
-                    "name": member.branch.name,
+                    "id": branch.id,
+                    "name": branch.name,
                 }
-                if member.branch
+                if branch
                 else None
             ),
 
             "payment_date": (
-                payment.payment_date.isoformat()
-                if payment.payment_date
+                timezone.localtime(payment.date).date().isoformat()
+                if payment.date
                 else None
             ),
 
             "payment_method": payment.payment_method,
 
-            "payment_type": payment.payment_type,
+            "payment_type": "Membership",
+
+            "is_deleted": is_deleted,
+
+            "member_status": (
+                "Deleted"
+                if is_deleted
+                else member.status
+            ),
         })
 
-    return JsonResponse(data, safe=False)
-
+    return JsonResponse(
+        data,
+        safe=False,
+        status=200
+    )
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -3345,6 +3688,7 @@ def get_blocked_members(request):
     # Keep the existing role-based branch restrictions.
     members = Member.objects.filter(
         tenant=tenant,
+        is_deleted=False,
         status="Blocked",
         **get_branch_filter(request, tenant),
     )
@@ -3472,7 +3816,11 @@ def expiring_soon_members(request):
     # Apply the tenant admin's explicitly selected branch.
     selected_branch_id = request.GET.get("branch_id")
 
-    if request.user.role == "TENANT_ADMIN" and selected_branch_id:
+    if (
+            request.user.role == "TENANT_ADMIN"
+            and selected_branch_id
+            and selected_branch_id != "all"
+        ):
         try:
             selected_branch = Branch.objects.get(
                 id=int(selected_branch_id),
@@ -3497,6 +3845,7 @@ def expiring_soon_members(request):
         Member.objects
         .filter(
             tenant=tenant,
+            is_deleted=False,
             status="Active",
             expiry_date__gte=start_date,
             expiry_date__lte=end_date,
@@ -3566,6 +3915,7 @@ def expired_members(request):
         Member.objects
         .filter(
             tenant=tenant,
+            is_deleted=False,
             expiry_date__lt=today,
             **get_branch_filter(request, tenant)
         )
@@ -4721,6 +5071,7 @@ def pause_member(request, member_id):
             member = Member.objects.select_for_update().get(
                 id=member_id,
                 tenant=tenant,
+                is_deleted=False,
                 **get_branch_filter(request, tenant)
             )
         except Member.DoesNotExist:
@@ -4901,6 +5252,7 @@ def resume_member(request, member_id):
             member = Member.objects.select_for_update().get(
                 id=member_id,
                 tenant=tenant,
+                is_deleted=False,
                 **get_branch_filter(request, tenant)
             )
         except Member.DoesNotExist:
@@ -5022,6 +5374,7 @@ def resume_member(request, member_id):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def renew_member(request, member_id):
+
     tenant = get_tenant(request)
 
     if tenant is None:
@@ -5044,19 +5397,29 @@ def renew_member(request, member_id):
             "error": "Plan is required."
         }, status=400)
 
+    # -------------------------------------------------
+    # Validate plan
+    # -------------------------------------------------
+
     try:
         plan = Plan.objects.get(
             id=plan_id,
             tenant=tenant
         )
+
     except (Plan.DoesNotExist, ValueError, TypeError):
         return JsonResponse({
             "success": False,
             "error": "Invalid plan for this tenant."
         }, status=400)
 
+    # -------------------------------------------------
+    # Validate duration
+    # -------------------------------------------------
+
     try:
         duration = int(plan.duration)
+
     except (ValueError, TypeError):
         return JsonResponse({
             "success": False,
@@ -5069,20 +5432,49 @@ def renew_member(request, member_id):
             "error": "Plan duration must be greater than zero."
         }, status=400)
 
+    # -------------------------------------------------
+    # Validate plan amount
+    # -------------------------------------------------
+
+    try:
+        plan_amount = Decimal(str(plan.price))
+
+        if not plan_amount.is_finite() or plan_amount < 0:
+            raise ValueError("Invalid plan amount")
+
+        plan_amount = plan_amount.quantize(Decimal("0.01"))
+
+    except (InvalidOperation, ValueError, TypeError):
+        return JsonResponse({
+            "success": False,
+            "error": "Invalid plan amount."
+        }, status=400)
+
     today = timezone.localdate()
 
     with transaction.atomic():
+
+        # -------------------------------------------------
+        # Get member
+        # -------------------------------------------------
+
         try:
             member = Member.objects.select_for_update().get(
                 id=member_id,
                 tenant=tenant,
+                is_deleted=False,
                 **get_branch_filter(request, tenant)
             )
+
         except Member.DoesNotExist:
             return JsonResponse({
                 "success": False,
                 "error": "Member not found or access denied."
             }, status=404)
+
+        # -------------------------------------------------
+        # Prevent renewal of paused members
+        # -------------------------------------------------
 
         if member.is_paused:
             return JsonResponse({
@@ -5090,30 +5482,78 @@ def renew_member(request, member_id):
                 "error": "Resume the member before renewing the membership."
             }, status=400)
 
-        # Preserve the existing early-renewal behavior.
-        if member.expiry_date and member.expiry_date >= today:
-            new_expiry_date = (
-                member.expiry_date + timedelta(days=duration)
-            )
-        else:
-            new_expiry_date = today + timedelta(days=duration)
+        # -------------------------------------------------
+        # Check previous outstanding dues
+        # -------------------------------------------------
 
-        # Start a new pause-allowance cycle.
+        previous_due = Decimal(
+            str(member.due_amount or 0)
+        ).quantize(Decimal("0.01"))
+
+        if previous_due > 0:
+            return JsonResponse({
+                "success": False,
+                "error": (
+                    f"Please clear the previous outstanding "
+                    f"amount of ₹{previous_due} before renewal."
+                ),
+                "due_amount": float(previous_due)
+            }, status=400)
+
+        # -------------------------------------------------
+        # Calculate new expiry date
+        # -------------------------------------------------
+
+        if member.expiry_date and member.expiry_date >= today:
+
+            new_expiry_date = (
+                member.expiry_date +
+                timedelta(days=duration)
+            )
+
+        else:
+
+            new_expiry_date = (
+                today +
+                timedelta(days=duration)
+            )
+
+        # -------------------------------------------------
+        # Start new membership cycle
+        # -------------------------------------------------
+
         member.plan = plan
         member.expiry_date = new_expiry_date
         member.membership_start_date = today
-        member.used_pause_days = 0
 
-        # Clear pause state defensively.
+        # -------------------------------------------------
+        # Start new payment cycle
+        # -------------------------------------------------
+
+        member.paid_amount = 0
+        member.due_amount = float(plan_amount)
+
+        # -------------------------------------------------
+        # Reset pause allowance
+        # -------------------------------------------------
+
+        member.used_pause_days = 0
         member.is_paused = False
         member.pause_start_date = None
         member.pause_expiry_date = None
+
+        # -------------------------------------------------
+        # Activate member
+        # -------------------------------------------------
+
         member.status = "Active"
 
         member.save(update_fields=[
             "plan",
             "expiry_date",
             "membership_start_date",
+            "paid_amount",
+            "due_amount",
             "used_pause_days",
             "is_paused",
             "pause_start_date",
@@ -5123,127 +5563,250 @@ def renew_member(request, member_id):
 
     policy = get_pause_policy(member)
 
+    # -------------------------------------------------
+    # Response
+    # -------------------------------------------------
+
     return JsonResponse({
         "success": True,
         "message": "Plan renewed successfully.",
         "member_id": member.id,
         "member_name": member.name,
+
         "plan": {
             "id": plan.id,
             "name": plan.name,
             "duration": plan.duration,
             "price": plan.price
         },
-        "membership_start_date": member.membership_start_date.isoformat(),
-        "new_expiry_date": member.expiry_date.isoformat(),
+
+        "membership_start_date": (
+            member.membership_start_date.isoformat()
+        ),
+
+        "new_expiry_date": (
+            member.expiry_date.isoformat()
+        ),
+
+        "paid_amount": member.paid_amount,
+        "due_amount": member.due_amount,
+
+        "payment_completed": member.due_amount <= 0,
+
         "pause_policy": policy,
         "status": member.status
-    })
+
+    }, status=200)
+
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def add_member_payment(request, member_id):
+
     tenant = get_tenant(request)
 
+    # -------------------------------------------------
+    # Tenant validation
+    # -------------------------------------------------
+
     if tenant is None:
-        return JsonResponse({
-            "error": "User is not assigned to a tenant"
-        }, status=403)
-
-    try:
-        member = Member.objects.get(
-            id=member_id,
-            tenant=tenant,
-            **get_branch_filter(request, tenant)
+        return JsonResponse(
+            {"error": "User is not assigned to a tenant"},
+            status=403
         )
-    except Member.DoesNotExist:
-        return JsonResponse({
-            "error": "Member not found or access denied"
-        }, status=404)
 
-    # Parse JSON
-    try:
-        data = json.loads(request.body)
-    except json.JSONDecodeError:
-        return JsonResponse({
-            "error": "Invalid JSON data"
-        }, status=400)
+    # -------------------------------------------------
+    # Payment amount validation
+    # -------------------------------------------------
 
-    # Amount
     try:
-        amount = float(data.get("amount", 0))
-    except (ValueError, TypeError):
-        return JsonResponse({
-            "error": "Invalid payment amount"
-        }, status=400)
+
+        amount = Decimal(
+            str(request.data.get("amount", 0))
+        )
+
+        if not amount.is_finite():
+            raise ValueError("Invalid amount")
+
+        amount = amount.quantize(Decimal("0.01"))
+
+    except (InvalidOperation, ValueError, TypeError):
+
+        return JsonResponse(
+            {"error": "Invalid payment amount"},
+            status=400
+        )
 
     if amount <= 0:
-        return JsonResponse({
-            "error": "Amount must be greater than 0"
-        }, status=400)
 
-    current_due = float(member.due_amount or 0)
+        return JsonResponse(
+            {"error": "Amount must be greater than 0"},
+            status=400
+        )
 
-    if current_due <= 0:
-        return JsonResponse({
-            "error": "Membership fee already fully paid"
-        }, status=400)
+    # -------------------------------------------------
+    # Payment method validation
+    # -------------------------------------------------
 
-    if amount > current_due:
-        return JsonResponse({
-            "error": f"Amount cannot exceed due amount ₹{current_due}"
-        }, status=400)
+    payment_method = str(
+        request.data.get("payment_method", "cash")
+    ).strip().lower()
 
-    payment_method = data.get(
-        "payment_method",
-        "cash"
-    )
+    if payment_method not in [
+        "cash",
+        "upi",
+        "card",
+        "bank"
+    ]:
 
-    # Create income transaction
-    income = Income.objects.create(
-        tenant=tenant,
-        branch=member.branch,
-        member=member,
-        title="Membership",
-        name=member.name,
-        phone=member.phone,
-        category="membership",
-        amount=amount,
-        payment_method=payment_method,
-        description=(
-            f"Membership payment received from {member.name}"
-        ),
-        is_system_generated=True,
-    )
+        return JsonResponse(
+            {"error": "Invalid payment method"},
+            status=400
+        )
 
-    # Update member payment information
-    member.paid_amount = (
-        float(member.paid_amount or 0) + amount
-    )
+    try:
 
-    member.due_amount = max(
-        current_due - amount,
-        0
-    )
+        with transaction.atomic():
 
-    member.save()
+            # -------------------------------------------------
+            # Get active (not deleted) member
+            # Lock member to prevent concurrent payment updates
+            # -------------------------------------------------
 
-    return JsonResponse({
-        "message": "Member payment recorded",
+            member = (
+                Member.objects
+                .select_for_update()
+                .get(
+                    id=member_id,
+                    tenant=tenant,
+                    is_deleted=False,
+                    **get_branch_filter(request, tenant)
+                )
+            )
 
-        "income_id": income.id,
+            # -------------------------------------------------
+            # Existing payment details
+            # -------------------------------------------------
 
-        "member_id": member.id,
-        "member_name": member.name,
+            current_paid = Decimal(
+                str(member.paid_amount or 0)
+            ).quantize(Decimal("0.01"))
 
-        "paid_amount": member.paid_amount,
-        "due_amount": member.due_amount,
+            current_due = Decimal(
+                str(member.due_amount or 0)
+            ).quantize(Decimal("0.01"))
 
-        "payment_completed": (
-            float(member.due_amount) == 0
-        ),
-    }, status=201)
+            # -------------------------------------------------
+            # Due amount validation
+            # -------------------------------------------------
+
+            if current_due <= 0:
+
+                return JsonResponse(
+                    {
+                        "error":
+                        "Membership fee already fully paid"
+                    },
+                    status=400
+                )
+
+            if amount > current_due:
+
+                return JsonResponse(
+                    {
+                        "error":
+                        f"Amount cannot exceed due amount ₹{current_due}"
+                    },
+                    status=400
+                )
+
+            # -------------------------------------------------
+            # Calculate updated payment details
+            # -------------------------------------------------
+
+            updated_paid = current_paid + amount
+
+            updated_due = max(
+                current_due - amount,
+                Decimal("0.00")
+            )
+
+            # -------------------------------------------------
+            # Create income transaction
+            # -------------------------------------------------
+
+            income = Income.objects.create(
+                tenant=tenant,
+                branch=member.branch,
+                member=member,
+                title="Membership",
+                name=member.name,
+                phone=member.phone,
+                category="membership",
+                amount=amount,
+                payment_method=payment_method,
+                description=(
+                    f"Membership payment received from "
+                    f"{member.name}"
+                ),
+                is_system_generated=True,
+            )
+
+            # -------------------------------------------------
+            # Update member payment information
+            # -------------------------------------------------
+
+            member.paid_amount = float(updated_paid)
+
+            member.due_amount = float(updated_due)
+
+            member.save(
+                update_fields=[
+                    "paid_amount",
+                    "due_amount",
+                ]
+            )
+
+        # -------------------------------------------------
+        # Success response
+        # -------------------------------------------------
+
+        return JsonResponse(
+            {
+                "message": "Member payment recorded",
+
+                "income_id": income.id,
+
+                "member_id": member.id,
+
+                "member_name": member.name,
+
+                "amount_received": float(amount),
+
+                "paid_amount": member.paid_amount,
+
+                "due_amount": member.due_amount,
+
+                "payment_method": payment_method,
+
+                "payment_completed": (
+                    updated_due == Decimal("0.00")
+                ),
+            },
+            status=201
+        )
+
+    except Member.DoesNotExist:
+
+        return JsonResponse(
+            {
+                "error":
+                "Member not found or access denied"
+            },
+            status=404
+        )
+
 
 # ============================================================
 # ENQUIRY
@@ -7959,9 +8522,9 @@ def sell_product(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def validate_member(request, member_id):
+
     tenant = get_tenant(request)
 
-    # Other users must belong to a tenant
     if tenant is None:
         return JsonResponse(
             {
@@ -7972,9 +8535,11 @@ def validate_member(request, member_id):
         )
 
     try:
+
         member = Member.objects.get(
             id=member_id,
             tenant=tenant,
+            is_deleted=False,
             **get_branch_filter(request, tenant)
         )
 
@@ -7984,6 +8549,7 @@ def validate_member(request, member_id):
         })
 
     except Member.DoesNotExist:
+
         return JsonResponse(
             {
                 "exists": False,
@@ -7991,8 +8557,6 @@ def validate_member(request, member_id):
             },
             status=404
         )
-
-
 from .essl_service import get_all_employee_details
 
 
