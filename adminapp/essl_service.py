@@ -1,123 +1,175 @@
-from venv import logger
+import logging
 import xml.etree.ElementTree as ET
+
 import requests
 from django.conf import settings
+from django.utils import timezone
+from devices.credentials import decrypt_password
+from devices.models import BiometricConnection
+from devices.credentials import decrypt_password
+from devices.models import BiometricConnection, DeviceRegistration
 
+from .models import BiometricEmployeeMapping
+
+
+logger = logging.getLogger(__name__)
 
 SOAP_NAMESPACE = "http://schemas.xmlsoap.org/soap/envelope/"
 SERVICE_NAMESPACE = "http://tempuri.org/"
 
 
-def call_essl(method, parameters):
-    """Send a SOAP request to the eSSL web service with debugging."""
-    print("DEBUG: sync_essl_attendance VIEW CALLED", flush=True)
+def call_essl(method, parameters, *, connection):
+    endpoint = connection.soap_url.strip()
 
-    print("DEBUG 0: call_essl started", flush=True)
-    print("DEBUG method:", method, flush=True)
+    if not endpoint or not parameters.get("UserName") or not parameters.get("Password"):
+        raise RuntimeError("The saved eSSL SOAP connection is incomplete.")
 
-    if not all([
-        settings.ESSL_SOAP_URL,
-        settings.ESSL_USERNAME,
-        settings.ESSL_PASSWORD,
-    ]):
-        raise RuntimeError("eSSL configuration is incomplete.")
+    if endpoint != connection.approved_soap_url:
+        raise RuntimeError("The saved SOAP URL needs administrator approval.")
 
-    envelope = ET.Element(
-        f"{{{SOAP_NAMESPACE}}}Envelope"
-    )
-    body = ET.SubElement(
-        envelope, f"{{{SOAP_NAMESPACE}}}Body"
-    )
-    operation = ET.SubElement(
-        body, f"{{{SERVICE_NAMESPACE}}}{method}"
-    )
+    envelope = ET.Element(f"{{{SOAP_NAMESPACE}}}Envelope")
+    body = ET.SubElement(envelope, f"{{{SOAP_NAMESPACE}}}Body")
+    operation = ET.SubElement(body, f"{{{SERVICE_NAMESPACE}}}{method}")
 
     for key, value in parameters.items():
-        element = ET.SubElement(
-            operation, f"{{{SERVICE_NAMESPACE}}}{key}"
-        )
+        element = ET.SubElement(operation, f"{{{SERVICE_NAMESPACE}}}{key}")
         element.text = str(value)
 
-    payload = ET.tostring(
-        envelope,
-        encoding="utf-8",
-        xml_declaration=True,
-    )
-
-    print("DEBUG 1: Sending request to eSSL", flush=True)
+    payload = ET.tostring(envelope, encoding="utf-8", xml_declaration=True)
 
     response = requests.post(
-        settings.ESSL_SOAP_URL,
+        endpoint,
         data=payload,
         headers={
             "Content-Type": "text/xml; charset=utf-8",
             "SOAPAction": f'"{SERVICE_NAMESPACE}{method}"',
         },
-        timeout=30,
+        timeout=connection.timeout,
+        allow_redirects=False,
     )
 
-    print(
-        "DEBUG 2: eSSL HTTP status:",
-        response.status_code,
-        flush=True,
-    )
-    print(
-        "DEBUG 3: Response content type:",
-        response.headers.get("Content-Type"),
-        flush=True,
-    )
-    print(
-        "DEBUG 4: Raw SOAP response:",
-        response.text[:5000],
-        flush=True,
-    )
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("The eSSL SOAP endpoint returned a redirect.")
 
     response.raise_for_status()
 
     root = ET.fromstring(response.content)
 
-    fault = root.find(f".//{{{SOAP_NAMESPACE}}}Fault")
-    if fault is not None:
-        fault_text = "".join(fault.itertext()).strip()
-        print("DEBUG SOAP FAULT:", fault_text, flush=True)
-        raise RuntimeError("eSSL SOAP fault: " + fault_text)
+    if root.find(f".//{{{SOAP_NAMESPACE}}}Fault") is not None:
+        raise RuntimeError("The eSSL server returned a SOAP fault.")
 
-    result = root.find(
-        f".//{{{SERVICE_NAMESPACE}}}{method}Result"
-    )
+    result = root.find(f".//{{{SERVICE_NAMESPACE}}}{method}Result")
 
     if result is None:
-        print(
-            "DEBUG 5: SOAP result element not found",
-            flush=True,
+        raise RuntimeError(f"Missing {method}Result in the eSSL response.")
+
+    return (result.text or "").strip()
+
+
+def get_soap_registration(
+    *,
+    tenant_id,
+    device_id=None,
+    branch_id=None,
+    serial_number=None,
+):
+    if tenant_id is None:
+        raise ValueError("A tenant is required to select an eSSL device.")
+
+    registrations = DeviceRegistration.objects.filter(
+        device__tenant_id=tenant_id,
+        device__is_active=True,
+        branch__tenant_id=tenant_id,
+        connection_type=DeviceRegistration.ConnectionType.ESSL_SOAP,
+        connection__tenant_id=tenant_id,
+        connection__connection_type=BiometricConnection.ConnectionType.SOAP,
+        connection__is_active=True,
+    ).select_related("device", "connection")
+
+    if branch_id is not None:
+        registrations = registrations.filter(branch_id=branch_id)
+
+    if device_id is not None:
+        registrations = registrations.filter(device_id=device_id)
+
+    if serial_number is not None:
+        registrations = registrations.filter(device__serial_number=serial_number)
+
+    matches = list(registrations.order_by("pk")[:2])
+
+    if not matches:
+        raise ValueError(
+            "No active device with a saved eSSL SOAP connection was found."
         )
-        raise RuntimeError(
-            f"Missing {method}Result in eSSL response."
-        )
 
-    result_text = (result.text or "").strip()
+    if len(matches) > 1:
+        raise ValueError("Select an eSSL device for this operation.")
 
-    print("DEBUG 6: SOAP result text:", repr(result_text), flush=True)
-
-    return result_text
+    return matches[0]
 
 
-def get_employee_codes():
-    """Retrieve employee codes for the configured location."""
+def call_saved_soap(method, parameters, *, tenant_id, connection):
+    if (
+        tenant_id is None
+        or connection is None
+        or connection.tenant_id != tenant_id
+        or connection.connection_type != BiometricConnection.ConnectionType.SOAP
+        or not connection.is_active
+    ):
+        raise ValueError("Select a device with an active saved eSSL SOAP connection.")
+
+    return call_essl(
+        method,
+        {
+            **parameters,
+            "UserName": connection.soap_username,
+            "Password": decrypt_password(connection.encrypted_password),
+        },
+        connection=connection,
+    )
+def get_device_logs(*, tenant_id, connection, location, log_date):
+    if (
+        tenant_id is None
+        or connection is None
+        or connection.tenant_id != tenant_id
+        or connection.connection_type != BiometricConnection.ConnectionType.SOAP
+        or not connection.is_active
+    ):
+        raise ValueError("Select a device with an active saved eSSL SOAP connection.")
+
+    if not connection.encrypted_password:
+        raise ValueError("Save the eBioServer SOAP password before testing.")
 
     result = call_essl(
-        "GetEmployeeCodes",
+        "GetDeviceLogs",
         {
-            "UserName": settings.ESSL_USERNAME,
-            "Password": settings.ESSL_PASSWORD,
-            "EmployeeLocation": (
-                settings.ESSL_EMPLOYEE_LOCATION
-            ),
+            "UserName": connection.soap_username,
+            "Password": decrypt_password(connection.encrypted_password),
+            "Location": location,
+            "LogDate": log_date.isoformat(),
         },
+        connection=connection,
     )
 
-    if not result:
-        return []
+    if result.casefold() == "error":
+        raise RuntimeError("eBioServer rejected GetDeviceLogs for this connection.")
+
+    return result
+
+
+def get_employee_codes(*, registration):
+    device = registration.device
+    location = device.location.strip()
+
+    if not location:
+        raise ValueError("Enter the eSSL location for this device.")
+
+    result = call_saved_soap(
+        "GetEmployeeCodes",
+        {"EmployeeLocation": location},
+        tenant_id=device.tenant_id,
+        connection=registration.connection,
+    )
 
     return list(dict.fromkeys(
         code.strip()
@@ -126,16 +178,12 @@ def get_employee_codes():
     ))
 
 
-def get_employee_details(employee_code):
-    """Retrieve and parse details for one employee."""
-
-    result = call_essl(
+def get_employee_details(employee_code, *, registration):
+    result = call_saved_soap(
         "GetEmployeeDetails",
-        {
-            "UserName": settings.ESSL_USERNAME,
-            "Password": settings.ESSL_PASSWORD,
-            "EmployeeCode": employee_code,
-        },
+        {"EmployeeCode": str(employee_code)},
+        tenant_id=registration.device.tenant_id,
+        connection=registration.connection,
     )
 
     details = {}
@@ -155,23 +203,19 @@ def get_employee_details(employee_code):
     }
 
 
-def get_all_employee_details():
-    """Fetch codes first, then retrieve each employee."""
-
-    employee_codes = get_employee_codes()
+def get_all_employee_details(*, registration):
+    employee_codes = get_employee_codes(registration=registration)
     employees = []
     errors = []
 
     for code in employee_codes:
         try:
-            employees.append(
-                get_employee_details(code)
-            )
-        except Exception as exc:
-            # Continue if one employee fails.
+            employees.append(get_employee_details(code, registration=registration))
+        except Exception:
+            logger.exception("eSSL employee lookup failed for code %s", code)
             errors.append({
                 "employee_code": code,
-                "error": str(exc),
+                "error": "Unable to retrieve this employee from eSSL.",
             })
 
     return {
@@ -183,41 +227,33 @@ def get_all_employee_details():
     }
 
 
+def sync_essl_employees(*, tenant, registration):
+    if tenant is None or registration.device.tenant_id != tenant.pk:
+        raise ValueError("This device does not belong to the current tenant.")
 
-from django.utils import timezone
-from .models import BiometricEmployeeMapping
-
-
-def sync_essl_employees(tenant=None):
-    """
-    Fetch employee details from eSSL and create or update
-    their biometric mapping records.
-    """
-    employee_codes = get_employee_codes()
-
+    employee_codes = get_employee_codes(registration=registration)
     synced = 0
     failed = []
 
     for code in employee_codes:
         try:
-            details = get_employee_details(code)
+            details = get_employee_details(code, registration=registration)
 
             BiometricEmployeeMapping.objects.update_or_create(
                 tenant=tenant,
                 essl_employee_code=str(code),
                 defaults={
-                    "essl_employee_name": details.get("name", "").strip(),
+                    "essl_employee_name": details["name"].strip(),
                     "last_synced_at": timezone.now(),
                     "is_active": True,
                 },
             )
-
             synced += 1
-
-        except Exception as exc:
+        except Exception:
+            logger.exception("eSSL employee sync failed for code %s", code)
             failed.append({
                 "employee_code": str(code),
-                "error": str(exc),
+                "error": "Unable to sync this employee from eSSL.",
             })
 
     return {
@@ -228,109 +264,85 @@ def sync_essl_employees(tenant=None):
     }
 
 
-def block_essl_user(employee_code, serial_number):
-
-    return set_biometric_user_access(
-        employee_code=employee_code,
-        serial_number=serial_number,
-        block=True,
-    )
-
-
-def unblock_essl_user(employee_code, serial_number):
-
-    return set_biometric_user_access(
-        employee_code=employee_code,
-        serial_number=serial_number,
-        block=False,
-    )
-
-
 def add_essl_employee(
     employee_code,
     employee_name,
-    employee_location,
+    employee_location=None,
     employee_role="",
     verification_type="",
+    *,
+    registration,
 ):
-    """
-    Add an employee to eSSL using UpdateEmployee.
+    device = registration.device
+    saved_location = device.location.strip()
 
-    Verify the exact parameter values and success response
-    against the installed eBioServer documentation.
-    """
+    if not saved_location:
+        raise ValueError("Enter the eSSL location for this device.")
 
-    result = call_essl(
+    if employee_location is not None and employee_location.strip() != saved_location:
+        raise ValueError("The employee location must match the saved eSSL device location.")
+
+    result = call_saved_soap(
         "UpdateEmployee",
         {
-            "UserName": settings.ESSL_USERNAME,
-            "Password": settings.ESSL_PASSWORD,
             "EmployeeCode": str(employee_code),
             "EmployeeName": employee_name,
-            "EmployeeLocation": employee_location,
+            "EmployeeLocation": saved_location,
             "EmployeeRole": employee_role,
             "EmployeeVerificationType": verification_type,
         },
+        tenant_id=device.tenant_id,
+        connection=registration.connection,
     )
 
     if not result:
-        raise RuntimeError(
-            "eSSL returned an empty UpdateEmployee response."
-        )
+        raise RuntimeError("eSSL returned an empty UpdateEmployee response.")
 
     return result
 
-# =====================================================
-# BLOCK / UNBLOCK BIOMETRIC USER
-# =====================================================
 
-def set_biometric_user_access(
-    employee_code,
-    serial_number,
-    block=True,
-):
-    """
-    Request blocking or unblocking of a biometric user.
-
-    block=True  -> Restrict access
-    block=False -> Restore access
-    """
-
+def set_biometric_user_access(employee_code, serial_number, block=True, *, tenant_id):
     if not employee_code:
         raise ValueError("Employee code is required.")
 
     if not serial_number:
         raise ValueError("Device serial number is required.")
 
-    result = call_essl(
+    registration = get_soap_registration(
+        tenant_id=tenant_id,
+        serial_number=str(serial_number),
+    )
+
+    result = call_saved_soap(
         "DeviceCommand_BlockUnBlockUser",
         {
-            "UserName": settings.ESSL_USERNAME,
-            "Password": settings.ESSL_PASSWORD,
-            "DeviceSerialNumber": str(serial_number),
+            "DeviceSerialNumber": registration.device.serial_number,
             "EmployeeCode": str(employee_code),
             "BlockUser": "true" if block else "false",
         },
+        tenant_id=tenant_id,
+        connection=registration.connection,
     )
 
     if not result:
-        raise RuntimeError(
-            "eSSL returned an empty block/unblock response."
-        )
+        raise RuntimeError("eSSL returned an empty block/unblock response.")
 
     return result
 
-# def add_essl_employee(
-#     employee_code,
-#     employee_name,
-#     employee_location,
-#     employee_role="",
-#     verification_type="",
-# ):
-#     """
-#     TEMPORARY TEST:
-#     Simulate eBioServer employee registration failure.
-#     """
-#     raise RuntimeError(
-#         "TEST: Simulated eBioServer registration failure"
-#     )
+
+def block_essl_user(employee_code, serial_number, *, tenant_id):
+    return set_biometric_user_access(
+        employee_code=employee_code,
+        serial_number=serial_number,
+        block=True,
+        tenant_id=tenant_id,
+    )
+
+
+def unblock_essl_user(employee_code, serial_number, *, tenant_id):
+    return set_biometric_user_access(
+        employee_code=employee_code,
+        serial_number=serial_number,
+        block=False,
+        tenant_id=tenant_id,
+    )

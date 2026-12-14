@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'adminapp',
+    "devices.apps.DevicesConfig",
     "cloudinary",
     "cloudinary_storage",
 ]
@@ -68,10 +69,10 @@ from datetime import timedelta
 
 # eSSL SOAP configuration
 
-ESSL_SOAP_URL = os.getenv("ESSL_SOAP_URL")
-ESSL_USERNAME = os.getenv("ESSL_USERNAME")
-ESSL_PASSWORD = os.getenv("ESSL_PASSWORD")
-ESSL_EMPLOYEE_LOCATION = os.getenv("ESSL_EMPLOYEE_LOCATION", "TCR")
+# ESSL_SOAP_URL = os.getenv("ESSL_SOAP_URL")
+# ESSL_USERNAME = os.getenv("ESSL_USERNAME")
+# ESSL_PASSWORD = os.getenv("ESSL_PASSWORD")
+# ESSL_EMPLOYEE_LOCATION = os.getenv("ESSL_EMPLOYEE_LOCATION", "TCR")
 
 
 # settings.py
@@ -177,7 +178,13 @@ cloudinary.config(
     secure=True,
 )
 
+BIOMETRIC_CREDENTIAL_KEY = os.getenv("BIOMETRIC_CREDENTIAL_KEY", "")
 
+# ESSL_ALLOWED_SOAP_URLS = tuple(
+#     url.strip()
+#     for url in os.getenv("ESSL_ALLOWED_SOAP_URLS", "").split(",")
+#     if url.strip()
+# )
 
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators

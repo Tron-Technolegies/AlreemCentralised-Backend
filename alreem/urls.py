@@ -21,7 +21,8 @@ from django.conf.urls.static import static
 
 urlpatterns = [
  
-    path('admin/api/',include("adminapp.urls")) 
+    path('admin/api/',include("adminapp.urls")) ,
+    path("admin/api/", include("devices.urls")) ,
     
 ]
 urlpatterns += static(

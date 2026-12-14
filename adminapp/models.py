@@ -198,8 +198,6 @@ class Staffs(TenantBaseModel):
 
     def __str__(self):
         return self.name or "Staff"
-    
-
 
 class BiometricEmployeeMapping(TenantBaseModel):
     essl_employee_code = models.CharField(max_length=100)

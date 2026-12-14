@@ -13,7 +13,17 @@ from django.db.models import BigIntegerField, Sum
 from django.contrib.auth import get_user_model
 from decimal import Decimal, InvalidOperation
 User = get_user_model()
+from datetime import datetime, timedelta
 
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from devices.models import DeviceRegistration
+
+from .essl_service import get_device_logs
+from .models import Attendance, BiometricDevice, BiometricEmployeeMapping
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
@@ -5441,7 +5451,9 @@ def renew_member(request, member_id):
         if not plan_amount.is_finite() or plan_amount < 0:
             raise ValueError("Invalid plan amount")
 
-        plan_amount = plan_amount.quantize(Decimal("0.01"))
+        plan_amount = plan_amount.quantize(
+            Decimal("0.01")
+        )
 
     except (InvalidOperation, ValueError, TypeError):
         return JsonResponse({
@@ -5500,30 +5512,40 @@ def renew_member(request, member_id):
             }, status=400)
 
         # -------------------------------------------------
-        # Calculate new expiry date
+        # MR GYM RENEWAL LOGIC
+        # Continue from previous expiry date
         # -------------------------------------------------
 
-        if member.expiry_date and member.expiry_date >= today:
+        previous_expiry_date = member.expiry_date
 
-            new_expiry_date = (
-                member.expiry_date +
-                timedelta(days=duration)
-            )
+        if previous_expiry_date is None:
+            return JsonResponse({
+                "success": False,
+                "error": (
+                    "Member expiry date is missing. "
+                    "Please update the membership expiry date "
+                    "before renewal."
+                )
+            }, status=400)
 
-        else:
+        renewal_start_date = previous_expiry_date
 
-            new_expiry_date = (
-                today +
-                timedelta(days=duration)
-            )
+        new_expiry_date = (
+            renewal_start_date +
+            timedelta(days=duration)
+        )
 
         # -------------------------------------------------
         # Start new membership cycle
         # -------------------------------------------------
 
         member.plan = plan
+
+        member.membership_start_date = renewal_start_date
+
         member.expiry_date = new_expiry_date
-        member.membership_start_date = today
+
+        # Original joining date remains unchanged
 
         # -------------------------------------------------
         # Start new payment cycle
@@ -5542,10 +5564,24 @@ def renew_member(request, member_id):
         member.pause_expiry_date = None
 
         # -------------------------------------------------
-        # Activate member
+        # Calculate member status
         # -------------------------------------------------
 
-        member.status = "Active"
+        if new_expiry_date >= today:
+
+            member.status = "Active"
+
+        elif (today - new_expiry_date).days <= 7:
+
+            member.status = "Expired"
+
+        else:
+
+            member.status = "Blocked"
+
+        # -------------------------------------------------
+        # Save member
+        # -------------------------------------------------
 
         member.save(update_fields=[
             "plan",
@@ -5569,6 +5605,7 @@ def renew_member(request, member_id):
     return JsonResponse({
         "success": True,
         "message": "Plan renewed successfully.",
+
         "member_id": member.id,
         "member_name": member.name,
 
@@ -5579,6 +5616,12 @@ def renew_member(request, member_id):
             "price": plan.price
         },
 
+        "renewal_date": today.isoformat(),
+
+        "previous_expiry_date": (
+            previous_expiry_date.isoformat()
+        ),
+
         "membership_start_date": (
             member.membership_start_date.isoformat()
         ),
@@ -5588,15 +5631,16 @@ def renew_member(request, member_id):
         ),
 
         "paid_amount": member.paid_amount,
+
         "due_amount": member.due_amount,
 
         "payment_completed": member.due_amount <= 0,
 
         "pause_policy": policy,
+
         "status": member.status
 
     }, status=200)
-
 
 
 @api_view(["POST"])
@@ -8559,50 +8603,140 @@ def validate_member(request, member_id):
 from .essl_service import get_all_employee_details
 
 
+from datetime import datetime
+
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from devices.models import BiometricConnection, DeviceRegistration
+
+from .essl_service import (
+    get_all_employee_details,
+    get_device_logs,
+    get_soap_registration,
+    sync_essl_employees,
+)
+from .models import Attendance, BiometricDevice, BiometricEmployeeMapping
+
+
+def get_employee_soap_registration(request, tenant, selected_device_id):
+    role = getattr(request.user, "role", None)
+    if role not in {"TENANT_ADMIN", "BRANCH_ADMIN", "STAFF"}:
+        raise PermissionDenied("Your role cannot access eSSL devices.")
+
+    branch_id = None
+    if role in {"BRANCH_ADMIN", "STAFF"}:
+        branch_id = getattr(request.user, "branch_id", None)
+        if branch_id is None:
+            raise PermissionDenied("Your account is not assigned to a branch.")
+
+    device_id = None
+    if selected_device_id not in (None, ""):
+        try:
+            device_id = int(str(selected_device_id))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Invalid biometric device ID.") from exc
+
+        if device_id <= 0:
+            raise ValueError("Invalid biometric device ID.")
+
+    return get_soap_registration(
+        tenant_id=tenant.pk,
+        branch_id=branch_id,
+        device_id=device_id,
+    )
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def essl_test_employees(request):
-    try:
-        result = get_all_employee_details()
-        return Response(result, status=status.HTTP_200_OK)
-
-    except Exception:
-        # Do not expose credentials or internal server errors.
-        return Response(
-            {
-                "error": (
-                    "Unable to retrieve employees from eSSL. "
-                    "Check server logs for details."
-                )
-            },
-            status=status.HTTP_502_BAD_GATEWAY,
-        )
-
-
-
-from .essl_service import sync_essl_employees
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def essl_sync_employees(request):
-    user = request.user
-    tenant = getattr(user, "tenant", None)
+    tenant = get_tenant(request)
 
     if tenant is None:
+        raise PermissionDenied("Your account is not assigned to a tenant.")
+
+    try:
+        registration = get_employee_soap_registration(
+            request,
+            tenant,
+            request.query_params.get("device_id"),
+        )
+    except ValueError as exc:
         return Response(
-            {"error": "Your account is not associated with a tenant."},
+            {"error": str(exc)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not registration.device.location.strip():
+        return Response(
+            {"error": "Set the eSSL location in Device Configuration."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
-        result = sync_essl_employees(tenant=tenant)
-        return Response(result, status=status.HTTP_200_OK)
-
+        result = get_all_employee_details(registration=registration)
     except Exception:
+        logger.exception(
+            "eSSL employee lookup failed for tenant %s, device %s",
+            tenant.pk,
+            registration.device_id,
+        )
         return Response(
-            {"error": "eSSL synchronization failed. Check the server logs."},
+            {"error": "Unable to retrieve employees from the saved eSSL connection."},
             status=status.HTTP_502_BAD_GATEWAY,
         )
+
+    return Response(result, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def essl_sync_employees(request):
+    tenant = get_tenant(request)
+
+    if tenant is None:
+        raise PermissionDenied("Your account is not assigned to a tenant.")
+
+    try:
+        registration = get_employee_soap_registration(
+            request,
+            tenant,
+            request.data.get("device_id"),
+        )
+    except ValueError as exc:
+        return Response(
+            {"error": str(exc)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not registration.device.location.strip():
+        return Response(
+            {"error": "Set the eSSL location in Device Configuration."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        result = sync_essl_employees(
+            tenant=tenant,
+            registration=registration,
+        )
+    except Exception:
+        logger.exception(
+            "eSSL employee sync failed for tenant %s, device %s",
+            tenant.pk,
+            registration.device_id,
+        )
+        return Response(
+            {"error": "Unable to sync employees from the saved eSSL connection."},
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    return Response(result, status=status.HTTP_200_OK)
 
 
 from .models import BiometricEmployeeMapping, Member, Staffs,Attendance,BiometricDevice
@@ -8620,6 +8754,22 @@ def list_biometric_mappings(request):
             status=status.HTTP_403_FORBIDDEN,
         )
 
+    soap_devices = DeviceRegistration.objects.filter(
+        device__tenant=tenant,
+        device__is_active=True,
+        branch__tenant=tenant,
+        connection_type=DeviceRegistration.ConnectionType.ESSL_SOAP,
+        connection__tenant=tenant,
+        connection__connection_type=BiometricConnection.ConnectionType.SOAP,
+        connection__is_active=True,
+    )
+
+    if request.user.role in {"BRANCH_ADMIN", "STAFF"}:
+        soap_devices = soap_devices.filter(branch_id=request.user.branch_id)
+
+    if not soap_devices.exists():
+        return Response([])
+
     mappings = (
         BiometricEmployeeMapping.objects
         .filter(tenant=tenant)
@@ -8630,19 +8780,13 @@ def list_biometric_mappings(request):
     search = request.query_params.get("search", "").strip()
 
     if search:
-        from django.db.models import Q
-
         mappings = mappings.filter(
             Q(essl_employee_code__icontains=search)
             | Q(essl_employee_name__icontains=search)
         )
 
-    serializer = BiometricEmployeeMappingSerializer(
-        mappings,
-        many=True,
-    )
+    return Response(BiometricEmployeeMappingSerializer(mappings, many=True).data)
 
-    return Response(serializer.data)
 
 import logging
 
@@ -8768,6 +8912,7 @@ def unlink_biometric_employee(request, mapping_id):
         status=status.HTTP_200_OK,
     )
 
+
 import logging
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
@@ -8886,287 +9031,288 @@ def parse_essl_attendance_logs(raw_response):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def sync_essl_attendance(request):
-    """Sync attendance logs for all active attendance devices."""
-
     tenant = get_tenant(request)
-
     if tenant is None:
-        return Response(
-            {"detail": "Unable to determine the current tenant."},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+        raise PermissionDenied("Your account is not assigned to a tenant.")
+
+    role = getattr(request.user, "role", None)
+    if role not in {"TENANT_ADMIN", "BRANCH_ADMIN", "STAFF"}:
+        raise PermissionDenied("Your role cannot sync eSSL attendance.")
 
     date_value = request.data.get("date") or request.data.get("log_date")
-
     if date_value:
         try:
-            log_date = datetime.strptime(
-                str(date_value), "%Y-%m-%d"
-            ).date()
+            log_date = datetime.strptime(str(date_value), "%Y-%m-%d").date()
         except ValueError:
             return Response(
                 {"detail": "Invalid date. Use YYYY-MM-DD."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
     else:
-        log_date = timezone.localdate()
+        log_date = timezone.localdate(timezone=INDIA_TIMEZONE)
 
-    username = getattr(settings, "ESSL_USERNAME", "")
-    password = getattr(settings, "ESSL_PASSWORD", "")
-
-    if not username or not password:
-        return Response(
-            {"detail": "eSSL credentials are not configured."},
-            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    registrations = (
+        DeviceRegistration.objects.filter(
+            device__tenant=tenant,
+            device__is_active=True,
+            device__is_attendance_device=True,
+            branch__tenant=tenant,
+            connection_type=DeviceRegistration.ConnectionType.ESSL_SOAP,
+            connection__tenant=tenant,
+            connection__connection_type=BiometricConnection.ConnectionType.SOAP,
+            connection__is_active=True,
         )
-
-    devices = list(
-        BiometricDevice.objects.filter(
-            tenant=tenant,
-            is_active=True,
-            is_attendance_device=True,
-        ).order_by("id")
+        .select_related("device", "connection")
+        .order_by("device_id")
     )
 
-    if not devices:
+    if role in {"BRANCH_ADMIN", "STAFF"}:
+        branch_id = getattr(request.user, "branch_id", None)
+        if branch_id is None:
+            raise PermissionDenied("Your account is not assigned to a branch.")
+        registrations = registrations.filter(branch_id=branch_id)
+
+    device_id = request.data.get("device_id")
+    if device_id not in (None, ""):
+        try:
+            device_id = int(str(device_id))
+            if device_id <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "Invalid biometric device ID."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        registrations = registrations.filter(device_id=device_id)
+
+    device_groups = {}
+
+    for registration in registrations:
+        device = registration.device
+        location = device.location.strip()
+
+        if not location:
+            return Response(
+                {
+                    "detail": (
+                        f"Set the eSSL location for {device.name} "
+                        "in Device Configuration."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        group_key = (registration.connection_id, location)
+        device_groups.setdefault(group_key, []).append(registration)
+
+    if not device_groups:
         return Response(
-            {
-                "detail": (
-                    "No active attendance devices are registered "
-                    "for this tenant."
-                )
-            },
+            {"detail": "No active eSSL attendance device with a saved connection was found."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # Group devices by location. The SOAP API accepts Location,
-    # not the device serial number, in the current integration.
-    devices_by_location = {}
-
-    for device in devices:
-        location = (
-            device.location
-            or request.data.get("location")
-            or getattr(settings, "ESSL_LOCATION", "TCR")
-        ).strip()
-
-        devices_by_location.setdefault(location, []).append(device)
-
     results = []
+    failed_locations = []
     total_received = 0
     total_created = 0
     total_updated = 0
     total_skipped = 0
-    failed_locations = []
 
-    for location, location_devices in devices_by_location.items():
+    for (_, location), group in device_groups.items():
         try:
-            raw_response = call_essl(
-                "GetDeviceLogs",
-                {
-                    "UserName": username,
-                    "Password": password,
-                    "Location": location,
-                    "LogDate": log_date.strftime("%Y-%m-%d"),
-                },
+            raw_logs = get_device_logs(
+                tenant_id=tenant.pk,
+                connection=group[0].connection,
+                location=location,
+                log_date=log_date,
             )
+            parsed_logs = parse_essl_attendance_logs(raw_logs)
 
-            parsed_logs = parse_essl_attendance_logs(raw_response)
+            devices_by_name = {}
+            ambiguous_names = set()
 
-            device_by_name = {
-                device.name.strip().casefold(): device
-                for device in location_devices
-                if device.name.strip()
+            for registration in group:
+                device = registration.device
+                name = (
+                    registration.external_device_name.strip() or device.name.strip()
+                ).casefold()
+
+                if not name:
+                    continue
+
+                if name in devices_by_name:
+                    ambiguous_names.add(name)
+
+                devices_by_name[name] = device
+
+            for name in ambiguous_names:
+                devices_by_name.pop(name, None)
+
+            device_counts = {
+                registration.device_id: {"received": 0, "created": 0, "updated": 0, "skipped": 0}
+                for registration in group
             }
-
-            created_count = 0
-            updated_count = 0
-            skipped_count = 0
-            matched_devices = set()
+            unmatched_count = 0
+            matched_device_ids = set()
 
             with transaction.atomic():
                 for log in parsed_logs:
-                    employee_code = str(
-                        log.get("employee_code", "")
-                    ).strip()
-
-                    punch_time = log.get("punch_time")
                     raw_data = log.get("raw_data") or {}
-
-                    if not employee_code or not punch_time:
-                        skipped_count += 1
-                        continue
-
-                    # The raw log contains the device name, e.g. uFace302.
                     log_device_name = str(
-                        raw_data.get("device_name", "")
+                        raw_data.get("device_name") or ""
                     ).strip().casefold()
+                    device = devices_by_name.get(log_device_name)
 
-                    device = device_by_name.get(log_device_name)
-
-                    # Do not guess which device produced a punch.
                     if device is None:
-                        skipped_count += 1
-                        logger.warning(
-                            "Cannot identify attendance device: "
-                            "tenant=%s location=%s device_name=%s",
-                            tenant.pk,
-                            location,
-                            log_device_name,
-                        )
+                        unmatched_count += 1
                         continue
 
-                    matched_devices.add(device.pk)
+                    counts = device_counts[device.pk]
+                    counts["received"] += 1
 
-                    mapping = (
-                        BiometricEmployeeMapping.objects.filter(
-                            tenant=tenant,
-                            essl_employee_code=employee_code,
-                            is_active=True,
-                        ).first()
-                    )
+                    employee_code = str(log.get("employee_code") or "").strip()
+                    punch_time = log.get("punch_time")
+                    if not employee_code or punch_time is None:
+                        counts["skipped"] += 1
+                        continue
 
-                    original_record = raw_data.get("original_record")
-
-                    attendance = Attendance.objects.filter(
+                    mapping = BiometricEmployeeMapping.objects.filter(
                         tenant=tenant,
                         essl_employee_code=employee_code,
+                        is_active=True,
+                    ).first()
+
+                    punches = Attendance.objects.filter(
+                        tenant=tenant,
+                        essl_employee_code=employee_code,
+                    )
+                    attendance = punches.select_for_update().filter(
                         punch_time=punch_time,
                     ).first()
 
+                    original_record = raw_data.get("original_record")
                     if attendance is None and original_record:
+                        # Recover a previously imported copy with a different parsed timestamp.
                         attendance = (
-                            Attendance.objects.filter(
-                                tenant=tenant,
-                                essl_employee_code=employee_code,
-                                raw_data__original_record=original_record,
-                            )
+                            punches.select_for_update()
+                            .filter(raw_data__original_record=original_record)
                             .order_by("-punch_time")
                             .first()
                         )
 
-                        if attendance is not None:
-                            duplicate_exists = Attendance.objects.filter(
+                        if attendance is not None and punches.filter(
+                            punch_time=punch_time,
+                        ).exclude(pk=attendance.pk).exists():
+                            counts["skipped"] += 1
+                            continue
+
+                    punch_data = {
+                        "biometric_mapping": mapping,
+                        "device": device,
+                        "punch_type": log.get("punch_type") or "INOUT",
+                        "raw_data": raw_data,
+                    }
+
+                    if attendance is None:
+                        attendance, created = (
+                            Attendance.objects.select_for_update().get_or_create(
                                 tenant=tenant,
                                 essl_employee_code=employee_code,
                                 punch_time=punch_time,
-                            ).exclude(pk=attendance.pk).exists()
-
-                            if duplicate_exists:
-                                skipped_count += 1
-                                continue
-
-                    if attendance is not None:
-                        attendance.punch_time = punch_time
-                        attendance.biometric_mapping = mapping
-                        attendance.punch_type = log.get(
-                            "punch_type", "INOUT"
+                                defaults=punch_data,
+                            )
                         )
-                        attendance.raw_data = raw_data
-                        attendance.device = device
+                        if created:
+                            counts["created"] += 1
+                            matched_device_ids.add(device.pk)
+                            continue
 
-                        attendance.save(
-                            update_fields=[
-                                "punch_time",
-                                "biometric_mapping",
-                                "punch_type",
-                                "raw_data",
-                                "device",
-                            ]
-                        )
-                        updated_count += 1
+                    if attendance.device_id not in (None, device.pk):
+                        counts["skipped"] += 1
+                        continue
 
-                    else:
-                        Attendance.objects.create(
-                            tenant=tenant,
-                            essl_employee_code=employee_code,
-                            punch_time=punch_time,
-                            biometric_mapping=mapping,
-                            device=device,
-                            punch_type=log.get("punch_type", "INOUT"),
-                            raw_data=raw_data,
-                        )
-                        created_count += 1
+                    attendance.punch_time = punch_time
+                    for field, value in punch_data.items():
+                        setattr(attendance, field, value)
 
-                # Update only devices whose logs were processed successfully.
-                for device in location_devices:
-                    if device.pk in matched_devices:
-                        device.last_synced_at = timezone.now()
-                        device.save(update_fields=["last_synced_at"])
+                    attendance.save(update_fields=["punch_time", *punch_data])
+                    counts["updated"] += 1
+                    matched_device_ids.add(device.pk)
 
-            total_received += len(parsed_logs)
-            total_created += created_count
-            total_updated += updated_count
-            total_skipped += skipped_count
+                if matched_device_ids:
+                    BiometricDevice.objects.filter(
+                        tenant=tenant,
+                        pk__in=matched_device_ids,
+                    ).update(last_synced_at=timezone.now())
 
-            for device in location_devices:
-                results.append({
-                    "device_id": device.pk,
-                    "device_name": device.name,
-                    "serial_number": device.serial_number,
-                    "location": location,
-                    "status": (
-                        "success"
-                        if device.pk in matched_devices
-                        else "no_matching_logs"
-                    ),
-                    "received": len(parsed_logs),
-                    "created": created_count,
-                    "updated": updated_count,
-                    "skipped": skipped_count,
-                })
-
-        except Exception as exc:
+        except Exception:
             logger.exception(
-                "Attendance sync failed for location %s, tenant %s",
-                location,
+                "Attendance sync failed for tenant %s, location %s",
                 tenant.pk,
+                location,
             )
-
             failed_locations.append(location)
 
-            for device in location_devices:
+            for registration in group:
+                device = registration.device
                 results.append({
                     "device_id": device.pk,
                     "device_name": device.name,
                     "serial_number": device.serial_number,
                     "location": location,
                     "status": "failed",
-                    "error": str(exc),
+                    "error": "Unable to sync attendance from this SOAP connection.",
                 })
+            continue
 
-    has_failures = bool(failed_locations)
+        total_received += len(parsed_logs)
+        total_skipped += unmatched_count
 
-    response_data = {
-        "message": (
-            "Attendance sync completed with errors."
-            if has_failures
-            else "Attendance sync completed."
-        ),
-        "tenant_id": tenant.pk,
-        "log_date": log_date.isoformat(),
-        "received": total_received,
-        "created": total_created,
-        "updated": total_updated,
-        "skipped": total_skipped,
-        "failed_locations": failed_locations,
-        "devices": results,
-    }
+        for registration in group:
+            device = registration.device
+            counts = device_counts[device.pk]
+            total_created += counts["created"]
+            total_updated += counts["updated"]
+            total_skipped += counts["skipped"]
+
+            results.append({
+                "device_id": device.pk,
+                "device_name": device.name,
+                "serial_number": device.serial_number,
+                "location": location,
+                "status": (
+                    "success" if device.pk in matched_device_ids else "no_matching_logs"
+                ),
+                **counts,
+            })
 
     return Response(
-        response_data,
+        {
+            "message": (
+                "Attendance sync completed with errors."
+                if failed_locations
+                else "Attendance sync completed."
+            ),
+            "tenant_id": tenant.pk,
+            "log_date": log_date.isoformat(),
+            "received": total_received,
+            "created": total_created,
+            "updated": total_updated,
+            "skipped": total_skipped,
+            "failed_locations": failed_locations,
+            "devices": results,
+        },
         status=(
             status.HTTP_502_BAD_GATEWAY
-            if has_failures
+            if failed_locations
             else status.HTTP_200_OK
         ),
     )
-
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def list_attendance(request):
     """Return attendance records belonging to the current tenant."""
-
     tenant = get_tenant(request)
 
     if tenant is None:
@@ -9175,34 +9321,22 @@ def list_attendance(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    queryset = Attendance.objects.filter(
-        tenant=tenant
-    ).select_related(
+    queryset = Attendance.objects.filter(tenant=tenant).select_related(
         "biometric_mapping",
         "biometric_mapping__member",
         "biometric_mapping__staff",
     )
 
-    employee_code = request.query_params.get(
-        "employee_code", ""
-    ).strip()
+    employee_code = request.query_params.get("employee_code", "").strip()
 
     if employee_code:
-        queryset = queryset.filter(
-            essl_employee_code=employee_code
-        )
+        queryset = queryset.filter(essl_employee_code=employee_code)
 
-    month_value = request.query_params.get(
-        "month", ""
-    ).strip()
+    month_value = request.query_params.get("month", "").strip()
 
     if month_value:
         try:
-            selected_month = datetime.strptime(
-                month_value,
-                "%Y-%m",
-            ).date()
-
+            selected_month = datetime.strptime(month_value, "%Y-%m")
         except ValueError:
             return Response(
                 {"detail": "Invalid month. Use YYYY-MM."},
@@ -9210,29 +9344,17 @@ def list_attendance(request):
             )
 
         start_of_month = timezone.make_aware(
-            datetime(
-                selected_month.year,
-                selected_month.month,
-                1,
-            ),
+            selected_month,
             timezone=INDIA_TIMEZONE,
         )
 
         if selected_month.month == 12:
-            next_month_date = datetime(
-                selected_month.year + 1,
-                1,
-                1,
-            )
+            next_month = datetime(selected_month.year + 1, 1, 1)
         else:
-            next_month_date = datetime(
-                selected_month.year,
-                selected_month.month + 1,
-                1,
-            )
+            next_month = datetime(selected_month.year, selected_month.month + 1, 1)
 
         start_of_next_month = timezone.make_aware(
-            next_month_date,
+            next_month,
             timezone=INDIA_TIMEZONE,
         )
 
@@ -9241,17 +9363,11 @@ def list_attendance(request):
             punch_time__lt=start_of_next_month,
         )
 
-    date_value = request.query_params.get(
-        "date", ""
-    ).strip()
+    date_value = request.query_params.get("date", "").strip()
 
     if date_value:
         try:
-            selected_date = datetime.strptime(
-                date_value,
-                "%Y-%m-%d",
-            ).date()
-
+            selected_day = datetime.strptime(date_value, "%Y-%m-%d")
         except ValueError:
             return Response(
                 {"detail": "Invalid date. Use YYYY-MM-DD."},
@@ -9259,18 +9375,11 @@ def list_attendance(request):
             )
 
         start_of_day = timezone.make_aware(
-            datetime.combine(
-                selected_date,
-                datetime.min.time(),
-            ),
+            selected_day,
             timezone=INDIA_TIMEZONE,
         )
-
         start_of_next_day = timezone.make_aware(
-            datetime.combine(
-                selected_date + timedelta(days=1),
-                datetime.min.time(),
-            ),
+            selected_day + timedelta(days=1),
             timezone=INDIA_TIMEZONE,
         )
 
@@ -9279,47 +9388,27 @@ def list_attendance(request):
             punch_time__lt=start_of_next_day,
         )
 
-    search = request.query_params.get(
-        "search", ""
-    ).strip()
+    search = request.query_params.get("search", "").strip()
 
     if search:
         queryset = queryset.filter(
             Q(essl_employee_code__icontains=search)
-            | Q(
-                biometric_mapping__essl_employee_name__icontains=search
-            )
+            | Q(biometric_mapping__essl_employee_name__icontains=search)
         )
-
-    records = queryset.order_by("-punch_time")
 
     results = []
 
-    for record in records:
+    for record in queryset.order_by("-punch_time"):
         mapping = record.biometric_mapping
 
         results.append({
             "id": record.pk,
+            "device_id": record.device_id,
             "employee_code": record.essl_employee_code,
-            "employee_name": (
-                mapping.essl_employee_name
-                if mapping else None
-            ),
-            "member_id": (
-                mapping.member_id
-                if mapping and mapping.member_id
-                else None
-            ),
-            "staff_id": (
-                mapping.staff_id
-                if mapping and mapping.staff_id
-                else None
-            ),
-            "punch_time": (
-                record.punch_time.isoformat()
-                if record.punch_time
-                else None
-            ),
+            "employee_name": mapping.essl_employee_name if mapping else None,
+            "member_id": mapping.member_id if mapping else None,
+            "staff_id": mapping.staff_id if mapping else None,
+            "punch_time": record.punch_time.isoformat() if record.punch_time else None,
             "punch_type": record.punch_type,
             "raw_data": record.raw_data or {},
         })
