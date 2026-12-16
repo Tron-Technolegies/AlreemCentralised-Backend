@@ -35,7 +35,7 @@ DEBUG = True
 
 ALLOWED_HOSTS = [
     # "alreemcentralised-backend.onrender.com",
-    "api.mrfitnesscentre.com",
+    # "api.mrfitnesscentre.com",
     "43.204.238.244",
     "localhost",
     "127.0.0.1",
@@ -151,6 +151,11 @@ DATABASES = {
 #     }
 # }
 
+BIOMETRIC_ACCESS_SYNC_ENABLED = False
+MEMBERSHIP_GRACE_DAYS = 7
+BIOMETRIC_EMPLOYEE_REGISTRATION_ENABLED = False
+BIOMETRIC_ACCESS_QUEUE_ENABLED = False
+BIOMETRIC_DEVICE_WRITES_ENABLED = False
 EXERCISE_API_KEY = os.getenv(
     "EXERCISE_API_KEY"
 )

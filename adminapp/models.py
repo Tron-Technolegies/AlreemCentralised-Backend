@@ -58,73 +58,221 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return self.username
-
 class Member(TenantBaseModel):
-    id = models.CharField(max_length=100, primary_key=True)
-    # Remove this
+
+    id = models.CharField(
+        max_length=100,
+        primary_key=True
+    )
+
     mbid = models.CharField(
         max_length=100,
         null=True,
         blank=True,
         db_index=True
     )
-    name = models.CharField(max_length=255, null=True, blank=True)
+
+    name = models.CharField(
+        max_length=255,
+        null=True,
+        blank=True
+    )
+
     phone = models.CharField(max_length=20)
-    email = models.EmailField(blank=True, null=True)
-    # plan = models.CharField(max_length=100, null=True, blank=True)
-    # branch = models.CharField(max_length=100, null=True, blank=True)  
-    plan = models.ForeignKey(Plan,on_delete=models.PROTECT,related_name="members",null=True,blank=True)
-    branch = models.ForeignKey(Branch,on_delete=models.PROTECT,related_name="members",null=True,blank=True)
-    join_date = models.CharField(max_length=50, blank=True, null=True)
-    status = models.CharField(max_length=50, blank=True, null=True)
-    photo = CloudinaryField("image",blank=True, null=True)
-    height = models.FloatField(blank=True, null=True)
-    weight = models.FloatField(blank=True, null=True)
-    bmi = models.FloatField(blank=True, null=True, editable=False)
-    age = models.IntegerField(blank=True, null=True)
-    goal = models.CharField(max_length=50,
+
+    email = models.EmailField(
+        blank=True,
+        null=True
+    )
+
+    plan = models.ForeignKey(
+        Plan,
+        on_delete=models.PROTECT,
+        related_name="members",
+        null=True,
+        blank=True
+    )
+
+    branch = models.ForeignKey(
+        Branch,
+        on_delete=models.PROTECT,
+        related_name="members",
+        null=True,
+        blank=True
+    )
+
+    join_date = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True
+    )
+
+    status = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True
+    )
+
+    photo = CloudinaryField(
+        "image",
+        blank=True,
+        null=True
+    )
+
+    height = models.FloatField(
+        blank=True,
+        null=True
+    )
+
+    weight = models.FloatField(
+        blank=True,
+        null=True
+    )
+
+    bmi = models.FloatField(
+        blank=True,
+        null=True,
+        editable=False
+    )
+
+    age = models.IntegerField(
+        blank=True,
+        null=True
+    )
+
+    goal = models.CharField(
+        max_length=50,
         choices=[
-        ("weight_loss", "Weight Loss"),
-        ("weight_gain", "Weight Gain"),
-        ("muscle_gain", "Muscle Gain"),
-        ("maintenance", "Maintenance"),
-        ],blank=True,null=True,)
-    food_category = models.CharField(max_length=50,
-            choices=[
+            ("weight_loss", "Weight Loss"),
+            ("weight_gain", "Weight Gain"),
+            ("muscle_gain", "Muscle Gain"),
+            ("maintenance", "Maintenance"),
+        ],
+        blank=True,
+        null=True,
+    )
+
+    food_category = models.CharField(
+        max_length=50,
+        choices=[
             ("vegetarian", "Vegetarian"),
             ("non_vegetarian", "Non-Vegetarian"),
             ("vegan", "Vegan"),
-            ],blank=True,null=True,)
-    blood_group = models.CharField(max_length=20, blank=True, null=True)
-    location = models.CharField(max_length=255, blank=True, null=True)
-    adhaar_number = models.CharField(max_length=50, blank=True, null=True)
-    paid_amount = models.FloatField(default=0)
-    due_amount = models.FloatField(default=0)
-    expiry_date = models.DateField(blank=True, null=True, editable=False)
-    gender = models.CharField(max_length=20, blank=True, null=True)
-    is_paused = models.BooleanField(default=False)
-    pause_start_date = models.DateField(blank=True, null=True)
-    used_pause_days = models.PositiveIntegerField(default=0)
-    pause_expiry_date = models.DateField(blank=True,null=True)
-    current_workout_day = models.PositiveIntegerField(default=1)
-    workout_plan = models.JSONField(default=list, blank=True)
+        ],
+        blank=True,
+        null=True,
+    )
+
+    blood_group = models.CharField(
+        max_length=50 if False else 20,
+        blank=True,
+        null=True
+    )
+
+    location = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True
+    )
+
+    adhaar_number = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True
+    )
+
+    paid_amount = models.FloatField(
+        default=0
+    )
+
+    due_amount = models.FloatField(
+        default=0
+    )
+
+    expiry_date = models.DateField(
+        blank=True,
+        null=True,
+        editable=False
+    )
+
+    gender = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True
+    )
+
+    is_paused = models.BooleanField(
+        default=False
+    )
+
+    pause_start_date = models.DateField(
+        blank=True,
+        null=True
+    )
+
+    used_pause_days = models.PositiveIntegerField(
+        default=0
+    )
+
+    pause_expiry_date = models.DateField(
+        blank=True,
+        null=True
+    )
+
+    current_workout_day = models.PositiveIntegerField(
+        default=1
+    )
+
+    workout_plan = models.JSONField(
+        default=list,
+        blank=True
+    )
+
     workout_experience_level = models.CharField(
-    max_length=20,
-    choices=[
-        ("beginner", "Beginner"),
-        ("intermediate", "Intermediate"),
-        ("advanced", "Advanced"),
-    ],blank=True,default="",)
-    membership_start_date = models.DateField(null=True,blank=True,help_text="Start date of the current membership cycle")
+        max_length=20,
+        choices=[
+            ("beginner", "Beginner"),
+            ("intermediate", "Intermediate"),
+            ("advanced", "Advanced"),
+        ],
+        blank=True,
+        default="",
+    )
+
+    membership_start_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Start date of the current membership cycle"
+    )
+
     is_deleted = models.BooleanField(
-    default=False,
-    db_index=True
+        default=False,
+        db_index=True
     )
 
     deleted_at = models.DateTimeField(
         null=True,
         blank=True
     )
+
+    # -------------------------------------------------
+    # Database constraints
+    # -------------------------------------------------
+
+    class Meta:
+
+        constraints = [
+
+            models.UniqueConstraint(
+                fields=["tenant", "mbid"],
+                condition=(
+                    models.Q(mbid__isnull=False)
+                    & ~models.Q(mbid="")
+                ),
+                name="unique_member_mbid_per_tenant",
+            ),
+
+        ]
 
 from django.db import models
 from django.core.exceptions import ValidationError
@@ -208,18 +356,49 @@ class BiometricEmployeeMapping(TenantBaseModel):
     last_synced_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+
         constraints = [
+
             models.CheckConstraint(
                 condition=(
                     models.Q(member__isnull=True)
-                    | models.Q(staff__isnull=True) 
+                    | models.Q(staff__isnull=True)
                 ),
                 name="biometric_mapping_one_person",
             ),
+
             models.UniqueConstraint(
-                fields=["tenant", "essl_employee_code"],
+                fields=[
+                    "tenant",
+                    "essl_employee_code"
+                ],
                 name="unique_essl_code_per_tenant",
             ),
+
+            models.UniqueConstraint(
+                fields=[
+                    "tenant",
+                    "member"
+                ],
+                condition=models.Q(
+                    is_active=True,
+                    member__isnull=False,
+                ),
+                name="unique_active_member_biometric_mapping",
+            ),
+
+            models.UniqueConstraint(
+                fields=[
+                    "tenant",
+                    "staff"
+                ],
+                condition=models.Q(
+                    is_active=True,
+                    staff__isnull=False,
+                ),
+                name="unique_active_staff_biometric_mapping",
+            ),
+
         ]
 
     def __str__(self):
@@ -283,7 +462,143 @@ class BiometricDevice(TenantBaseModel):
     def __str__(self):
         return f"{self.name} ({self.serial_number})"
 
-    
+
+class BiometricAccessSync(models.Model):
+
+    class Action(models.TextChoices):
+
+        BLOCK = "BLOCK", "Block"
+
+        RESTORE = "RESTORE", "Restore Access"
+
+    class SyncStatus(models.TextChoices):
+
+        PENDING = "PENDING", "Pending"
+
+        PROCESSING = "PROCESSING", "Processing"
+
+        SERVER_CONFIRMED = (
+            "SERVER_CONFIRMED",
+            "Server Confirmed"
+        )
+
+        FAILED = "FAILED", "Failed"
+
+        SKIPPED = "SKIPPED", "Skipped"
+
+    # -------------------------------------------------
+    # Tenant and member
+    # -------------------------------------------------
+
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.CASCADE,
+        related_name="biometric_access_syncs",
+    )
+
+    member = models.OneToOneField(
+        Member,
+        on_delete=models.CASCADE,
+        related_name="biometric_access_sync",
+    )
+
+    # -------------------------------------------------
+    # Desired biometric access operation
+    # -------------------------------------------------
+
+    action = models.CharField(
+        max_length=20,
+        choices=Action.choices,
+    )
+
+    expiry_date = models.DateField(
+        null=True,
+        blank=True,
+    )
+
+    # -------------------------------------------------
+    # Synchronization status
+    # -------------------------------------------------
+
+    status = models.CharField(
+        max_length=30,
+        choices=SyncStatus.choices,
+        default=SyncStatus.PENDING,
+    )
+
+    revision = models.PositiveIntegerField(
+        default=1
+    )
+
+    attempt_count = models.PositiveIntegerField(
+        default=0
+    )
+
+    last_error = models.TextField(
+        blank=True,
+        default="",
+    )
+
+    # -------------------------------------------------
+    # Synchronization timestamps
+    # -------------------------------------------------
+
+    last_attempt_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    next_attempt_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    server_confirmed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    physical_verified_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    # -------------------------------------------------
+    # Indexes
+    # -------------------------------------------------
+
+    class Meta:
+
+        indexes = [
+
+            models.Index(
+                fields=[
+                    "tenant",
+                    "status",
+                    "next_attempt_at"
+                ],
+                name="bio_access_retry_idx",
+            ),
+
+        ]
+
+    def __str__(self):
+
+        return (
+            f"{self.member_id} - "
+            f"{self.action} - "
+            f"{self.status}"
+        )
+
+
 class Payment(TenantBaseModel):
 
     member = models.ForeignKey(

@@ -2,7 +2,7 @@ import logging
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -224,14 +224,49 @@ class DeviceViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
+        # -------------------------------------------------
+        # No matching device punch found
+        # -------------------------------------------------
+
         if latest_punch is None:
+
             return Response({
                 "connected": True,
                 "verified": False,
                 "verified_at": None,
+                "recent_punch_received": False,
                 "last_punch_at": None,
-                "message": f"{device.name} is unverified.",
+                "message": (
+                    f"{device.name} is unverified."
+                ),
             })
+
+        # -------------------------------------------------
+        # Check whether latest punch belongs to today
+        # -------------------------------------------------
+
+        latest_punch_date = timezone.localdate(
+            latest_punch,
+            timezone=INDIA_TIMEZONE
+        )
+
+        if latest_punch_date != today:
+
+            return Response({
+                "connected": True,
+                "verified": False,
+                "verified_at": None,
+                "recent_punch_received": False,
+                "last_punch_at": latest_punch,
+                "message": (
+                    f"{device.name}: SOAP connection successful, "
+                    "but no attendance punch was received today."
+                ),
+            })
+
+        # -------------------------------------------------
+        # Save fresh verification time
+        # -------------------------------------------------
 
         verified_at = timezone.now()
 

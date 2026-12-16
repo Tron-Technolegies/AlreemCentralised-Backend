@@ -1,3 +1,34 @@
+from adminapp.biometric_access_service import (
+    sync_renewed_member_access
+)
+from adminapp.essl_service import (
+    get_soap_registration,
+    get_employee_codes,
+    get_employee_details,
+    add_essl_employee,
+)
+
+from adminapp.models import BiometricAccessSync
+
+from adminapp.biometric_access_queue import (
+    queue_member_access,
+)
+
+from adminapp.membership_service import (
+    calculate_member_status,
+    update_member_status,
+    get_membership_grace_days,
+)
+
+from django.db.models import (
+    Case,
+    When,
+    Value,
+    F,
+    BigIntegerField,
+    Sum
+)
+
 from django.db.models.functions import Cast
 from django.http import JsonResponse
 import json
@@ -9,7 +40,6 @@ from rest_framework import status
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
 from django.shortcuts import get_object_or_404
-from django.db.models import BigIntegerField, Sum
 from django.contrib.auth import get_user_model
 from decimal import Decimal, InvalidOperation
 User = get_user_model()
@@ -49,7 +79,6 @@ PAUSE_POLICIES = {
     180: {"max_days": 30, "max_requests": 3},
     365: {"max_days": 45, "max_requests": 4},
 }
-
 
 
 def get_pause_policy(member):
@@ -384,72 +413,332 @@ from .tenant_utils import get_tenant, get_branch_filter
 from django.db import transaction
 from django.utils import timezone
 from .models import BiometricEmployeeMapping
-
-
+from django.db import connection, transaction
 def create_member_biometric_mapping(member):
-    existing_codes = set(
-        BiometricEmployeeMapping.objects.values_list(
-            "essl_employee_code", flat=True
+
+    # -------------------------------------------------
+    # Validate member
+    # -------------------------------------------------
+
+    if member.is_deleted:
+
+        raise ValueError(
+            "Deleted members cannot receive biometric mappings."
+        )
+
+    if not member.tenant_id:
+
+        raise ValueError(
+            "Member is not assigned to a tenant."
+        )
+
+    if not member.branch_id:
+
+        raise ValueError(
+            "Member is not assigned to a branch."
+        )
+
+    if member.branch.tenant_id != member.tenant_id:
+
+        raise ValueError(
+            "Member branch does not belong to the tenant."
+        )
+
+    # -------------------------------------------------
+    # Get registered SOAP device
+    # -------------------------------------------------
+
+    registration = get_soap_registration(
+        tenant_id=member.tenant_id,
+        branch_id=member.branch_id,
+    )
+
+    # -------------------------------------------------
+    # Read existing remote eSSL employee codes
+    # Read-only SOAP operation
+    # -------------------------------------------------
+
+    remote_codes = set(
+        get_employee_codes(
+            registration=registration
         )
     )
 
-    # Get codes from eBioServer.
-    remote_codes = set(get_employee_codes())
+    with transaction.atomic():
 
-    candidate = 10001
+        # -------------------------------------------------
+        # Lock member to prevent duplicate mapping requests
+        # -------------------------------------------------
 
-    while (
-        str(candidate) in existing_codes
-        or str(candidate) in remote_codes
-    ):
-        candidate += 1
+        locked_member = Member.objects.select_for_update().get(
+            pk=member.pk,
+            tenant_id=member.tenant_id,
+            is_deleted=False,
+        )
 
-    return BiometricEmployeeMapping.objects.create(
-        tenant=member.tenant,
-        essl_employee_code=str(candidate),
-        essl_employee_name=member.name or "",
-        member=member,
-        staff=None,
-        is_active=True,
-        last_synced_at=None,
-    )
+        if locked_member.branch_id != registration.branch_id:
+
+            raise RuntimeError(
+                "Member branch changed during "
+                "biometric mapping preparation."
+            )
+
+        # -------------------------------------------------
+        # Check whether member already has a mapping
+        # -------------------------------------------------
+
+        existing_mappings = list(
+            BiometricEmployeeMapping.objects.filter(
+                tenant_id=locked_member.tenant_id,
+                member_id=locked_member.pk,
+            ).order_by("pk")[:2]
+        )
+
+        if len(existing_mappings) > 1:
+
+            raise RuntimeError(
+                "Multiple existing biometric mappings "
+                "require manual review."
+            )
+
+        if existing_mappings:
+
+            existing_mapping = existing_mappings[0]
+
+            if (
+                not existing_mapping.is_active
+                or existing_mapping.staff_id is not None
+            ):
+
+                raise RuntimeError(
+                    "Existing biometric mapping "
+                    "requires manual review."
+                )
+
+            return existing_mapping
+
+        # -------------------------------------------------
+        # PostgreSQL transaction-level allocation lock
+        # Serialize biometric code generation
+        # -------------------------------------------------
+
+        with connection.cursor() as cursor:
+
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(%s, %s)",
+                [20261216, 10001]
+            )
+
+        # -------------------------------------------------
+        # Get latest existing local biometric employee codes
+        # -------------------------------------------------
+
+        existing_codes = set(
+            BiometricEmployeeMapping.objects.values_list(
+                "essl_employee_code",
+                flat=True
+            )
+        )
+
+        # -------------------------------------------------
+        # Generate available employee code
+        # -------------------------------------------------
+
+        candidate = 10001
+
+        while (
+            str(candidate) in existing_codes
+            or str(candidate) in remote_codes
+        ):
+
+            candidate += 1
+
+        # -------------------------------------------------
+        # Create new local biometric mapping
+        # -------------------------------------------------
+
+        return BiometricEmployeeMapping.objects.create(
+            tenant_id=locked_member.tenant_id,
+            essl_employee_code=str(candidate),
+            essl_employee_name=locked_member.name or "",
+            member=locked_member,
+            staff=None,
+            is_active=True,
+            last_synced_at=None,
+        )
 
 
 def register_member_in_essl(mapping):
-    existing_codes = set(get_employee_codes())
-    employee_code = str(mapping.essl_employee_code)
+
+    # -------------------------------------------------
+    # Validate biometric mapping
+    # -------------------------------------------------
+
+    if not mapping.is_active:
+
+        raise ValueError(
+            "Biometric mapping is inactive."
+        )
+
+    if not mapping.member_id or mapping.staff_id is not None:
+
+        raise ValueError(
+            "A valid member biometric mapping is required."
+        )
+
+    member = mapping.member
+
+    # -------------------------------------------------
+    # Validate member
+    # -------------------------------------------------
+
+    if member.is_deleted:
+
+        raise ValueError(
+            "Deleted members cannot be registered."
+        )
+
+    if member.tenant_id != mapping.tenant_id:
+
+        raise ValueError(
+            "Member and mapping tenant mismatch."
+        )
+
+    if not member.branch_id:
+
+        raise ValueError(
+            "Member is not assigned to a branch."
+        )
+
+    # -------------------------------------------------
+    # Get registered SOAP device
+    # -------------------------------------------------
+
+    registration = get_soap_registration(
+        tenant_id=member.tenant_id,
+        branch_id=member.branch_id,
+    )
+
+    # -------------------------------------------------
+    # Validate employee information
+    # -------------------------------------------------
+
+    employee_code = str(
+        mapping.essl_employee_code or ""
+    ).strip()
+
+    employee_name = (
+        mapping.essl_employee_name or ""
+    ).strip()
+
+    if not employee_code or not employee_name:
+
+        raise ValueError(
+            "Employee code and name are required."
+        )
+
+    # -------------------------------------------------
+    # Fetch existing eSSL employee codes
+    # -------------------------------------------------
+
+    existing_codes = set(
+        get_employee_codes(
+            registration=registration
+        )
+    )
+
+    # -------------------------------------------------
+    # Verify existing remote employee
+    # -------------------------------------------------
 
     if employee_code in existing_codes:
-        details = get_employee_details(employee_code)
-        existing_name = (details.get("name") or "").strip()
-        expected_name = (mapping.essl_employee_name or "").strip()
 
-        if existing_name.casefold() != expected_name.casefold():
+        details = get_employee_details(
+            employee_code,
+            registration=registration,
+        )
+
+        existing_name = (
+            details.get("name") or ""
+        ).strip()
+
+        if existing_name.casefold() != employee_name.casefold():
+
             raise RuntimeError(
-                f"Employee code {employee_code} already belongs "
-                f"to '{existing_name}'. Expected '{expected_name}'. "
-                "Registration skipped."
+                f"Employee code {employee_code} already "
+                "belongs to a different employee."
             )
 
-        # Same code and name already exist in eBioServer.
-        # Mark the mapping as synced without registering again.
+        if (
+            details.get("location", "").strip().casefold()
+            != registration.device.location.strip().casefold()
+        ):
+
+            raise RuntimeError(
+                "Existing employee location mismatch."
+            )
+
+        # Existing verified employee found.
+        # No new remote registration required.
+
         mapping.last_synced_at = timezone.now()
-        mapping.save(update_fields=["last_synced_at"])
+
+        mapping.save(
+            update_fields=["last_synced_at"]
+        )
+
         return mapping
+
+    # -------------------------------------------------
+    # Prevent accidental remote registration
+    # -------------------------------------------------
+
+    if not getattr(
+        settings,
+        "BIOMETRIC_EMPLOYEE_REGISTRATION_ENABLED",
+        False
+    ):
+
+        raise RuntimeError(
+            "Live biometric employee registration "
+            "is currently disabled."
+        )
+
+    # -------------------------------------------------
+    # Register new employee in eSSL
+    # -------------------------------------------------
 
     result = add_essl_employee(
         employee_code=employee_code,
-        employee_name=mapping.essl_employee_name,
-        employee_location=settings.ESSL_EMPLOYEE_LOCATION,
+        employee_name=employee_name,
+        employee_location=registration.device.location,
         employee_role="Normal User",
         verification_type="0",
+        registration=registration,
     )
 
-    if not result or result.strip().casefold() != "success":
-        raise RuntimeError(f"eSSL registration failed: {result}")
+    # -------------------------------------------------
+    # Validate registration result
+    # -------------------------------------------------
+
+    if (
+        not result
+        or result.strip().casefold() != "success"
+    ):
+
+        raise RuntimeError(
+            f"eSSL registration was not confirmed: {result!r}"
+        )
+
+    # -------------------------------------------------
+    # Mark mapping as synchronized
+    # -------------------------------------------------
 
     mapping.last_synced_at = timezone.now()
-    mapping.save(update_fields=["last_synced_at"])
+
+    mapping.save(
+        update_fields=["last_synced_at"]
+    )
 
     return mapping
 
@@ -953,62 +1242,187 @@ def create_member(request):
 
 
 def auto_resume_member(member, today):
+
+    # -------------------------------------------------
+    # Quick check to avoid unnecessary database locking
+    # -------------------------------------------------
+
     if not member.is_paused or not member.pause_expiry_date:
         return
 
     if today < member.pause_expiry_date:
         return
 
-    pause = MemberPause.objects.filter(
-        tenant=member.tenant,
-        member=member,
-        end_date__isnull=True,
-    ).order_by("-start_date").first()
+    # -------------------------------------------------
+    # Prevent concurrent automatic resume operations
+    # -------------------------------------------------
 
-    if pause:
-        # Use the approved end date, not today's date.
-        actual_resume_date = member.pause_expiry_date
+    with transaction.atomic():
 
-        paused_days = (
-            actual_resume_date - pause.start_date
-        ).days
-
-        paused_days = max(
-            0, min(paused_days, pause.allowed_days)
+        locked_member = Member.objects.select_for_update().get(
+            pk=member.pk,
+            tenant_id=member.tenant_id,
+            is_deleted=False,
         )
 
-        pause.end_date = actual_resume_date
-        pause.paused_days = paused_days
-        pause.save()
+        updated_fields = [
+            "expiry_date",
+            "is_paused",
+            "pause_start_date",
+            "pause_expiry_date",
+            "used_pause_days",
+            "status",
+        ]
 
-        if member.expiry_date:
-            member.expiry_date += timedelta(days=paused_days)
+        # -------------------------------------------------
+        # Refresh original member if already resumed
+        # by another request
+        # -------------------------------------------------
 
-    _, _, used_days = get_membership_pause_usage(member)
+        if (
+            not locked_member.is_paused
+            or not locked_member.pause_expiry_date
+            or today < locked_member.pause_expiry_date
+        ):
 
-    member.is_paused = False
-    member.pause_start_date = None
-    member.pause_expiry_date = None
-    member.used_pause_days = used_days
-    member.status = "Active"
-    member.save()
+            for field in updated_fields:
+
+                setattr(
+                    member,
+                    field,
+                    getattr(locked_member, field)
+                )
+
+            return
+
+        # -------------------------------------------------
+        # Lock existing active pause record
+        # -------------------------------------------------
+
+        pause = (
+            MemberPause.objects.select_for_update()
+            .filter(
+                tenant_id=locked_member.tenant_id,
+                member_id=locked_member.pk,
+                end_date__isnull=True,
+            )
+            .order_by("-start_date")
+            .first()
+        )
+
+        if pause:
+
+            actual_resume_date = (
+                locked_member.pause_expiry_date
+            )
+
+            paused_days = (
+                actual_resume_date - pause.start_date
+            ).days
+
+            paused_days = max(
+                0,
+                min(paused_days, pause.allowed_days)
+            )
+
+            pause.end_date = actual_resume_date
+
+            pause.paused_days = paused_days
+
+            pause.save(update_fields=[
+                "end_date",
+                "paused_days"
+            ])
+
+            # -------------------------------------------------
+            # Extend membership expiry
+            # -------------------------------------------------
+
+            if locked_member.expiry_date:
+
+                locked_member.expiry_date += timedelta(
+                    days=paused_days
+                )
+
+        # -------------------------------------------------
+        # Calculate membership pause usage
+        # -------------------------------------------------
+
+        _, _, used_days = get_membership_pause_usage(
+            locked_member
+        )
+
+        # -------------------------------------------------
+        # Clear pause information
+        # -------------------------------------------------
+
+        locked_member.is_paused = False
+
+        locked_member.pause_start_date = None
+
+        locked_member.pause_expiry_date = None
+
+        locked_member.used_pause_days = used_days
+
+        # -------------------------------------------------
+        # Calculate correct membership status
+        # -------------------------------------------------
+
+        locked_member.status = calculate_member_status(
+            locked_member,
+            today,
+        )
+
+        # -------------------------------------------------
+        # Save changes
+        # -------------------------------------------------
+
+        locked_member.save(
+            update_fields=updated_fields
+        )
+
+        # -------------------------------------------------
+        # Refresh original member object for API response
+        # -------------------------------------------------
+
+        for field in updated_fields:
+
+            setattr(
+                member,
+                field,
+                getattr(locked_member, field)
+            )
+
+
+from zoneinfo import ZoneInfo
+
+from django.utils import timezone
+
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_members(request):
 
     tenant = get_tenant(request)
-    today = date.today()
+
+    today = timezone.localdate(
+        timezone=ZoneInfo("Asia/Kolkata")
+    )
 
     # -------------------------------------------------
     # Tenant validation
     # -------------------------------------------------
 
     if tenant is None:
+
         return JsonResponse(
             {"error": "User is not assigned to a tenant"},
             status=403
         )
+
+    # -------------------------------------------------
+    # Get members with tenant and branch restrictions
+    # -------------------------------------------------
 
     members = (
         Member.objects
@@ -1018,7 +1432,24 @@ def get_members(request):
             **get_branch_filter(request, tenant)
         )
         .select_related("plan", "branch")
-        .order_by("-mbid")
+        .annotate(
+            numeric_mbid=Case(
+                When(
+                    mbid__regex=r"^[0-9]{1,18}$",
+                    then=Cast(
+                        "mbid",
+                        BigIntegerField()
+                    )
+                ),
+                default=Value(None),
+                output_field=BigIntegerField(),
+            )
+        )
+        .order_by(
+            F("numeric_mbid").desc(nulls_last=True),
+            "-mbid",
+            "pk",
+        )
     )
 
     data = []
@@ -1026,79 +1457,30 @@ def get_members(request):
     for member in members:
 
         # -------------------------------------------------
-        # Auto resume logic
+        # Automatically resume expired pauses
         # -------------------------------------------------
 
         auto_resume_member(member, today)
 
         # -------------------------------------------------
-        # Member status logic
+        # Update membership status safely
         # -------------------------------------------------
 
-        if member.is_paused:
-
-            member.status = "Paused"
-
-        elif member.expiry_date:
-
-            if member.expiry_date < today:
-
-                days_expired = (
-                    today - member.expiry_date
-                ).days
-
-                if days_expired <= 7:
-                    member.status = "Expired"
-                else:
-                    member.status = "Blocked"
-
-            else:
-                member.status = "Active"
-
-        else:
-            member.status = "Active"
-
-        member.save()
 
         # -------------------------------------------------
-        # Pause calculations
+        # Membership pause policy and usage
         # -------------------------------------------------
 
-        month_start = today.replace(day=1)
+        policy = get_pause_policy(member)
 
-        next_month = (
-            today.replace(
-                year=today.year + 1,
-                month=1,
-                day=1
-            )
-            if today.month == 12
-            else today.replace(
-                month=today.month + 1,
-                day=1
-            )
-        )
-
-        month_end = next_month - timedelta(days=1)
-
-        pauses = MemberPause.objects.filter(
-            member=member,
-            start_date__gte=month_start,
-            start_date__lte=month_end
-        )
-
-        used_days = sum(
-            p.paused_days
-            for p in pauses
-            if p.end_date
+        _, pause_count, used_days = (
+            get_membership_pause_usage(member)
         )
 
         remaining_days = max(
-            15 - used_days,
-            0
+            0,
+            policy["max_days"] - used_days
         )
-
-        pause_count = pauses.count()
 
         # -------------------------------------------------
         # Response
@@ -1153,7 +1535,9 @@ def get_members(request):
             ),
 
             "paid_amount": member.paid_amount,
+
             "due_amount": member.due_amount,
+
             "status": member.status,
 
             "photo": (
@@ -1175,12 +1559,19 @@ def get_members(request):
             ),
 
             "is_paused": member.is_paused,
+
             "pause_days_used": used_days,
+
             "pause_days_remaining": remaining_days,
+
             "pause_count": pause_count,
         })
 
-    return JsonResponse(data, safe=False)
+    return JsonResponse(
+        data,
+        safe=False
+    )
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_member(request, member_id):
@@ -1192,6 +1583,7 @@ def get_member(request, member_id):
     # -------------------------------------------------
 
     if tenant is None:
+
         return JsonResponse(
             {
                 "error": "User is not assigned to a tenant"
@@ -1200,6 +1592,10 @@ def get_member(request, member_id):
         )
 
     try:
+
+        # -------------------------------------------------
+        # Get member with tenant and branch restrictions
+        # -------------------------------------------------
 
         member = Member.objects.select_related(
             "plan",
@@ -1215,37 +1611,29 @@ def get_member(request, member_id):
         )
 
         # -------------------------------------------------
-        # Existing status logic
+        # Current date in Indian timezone
         # -------------------------------------------------
 
-        if member.is_paused:
+        today = timezone.localdate(
+            timezone=ZoneInfo("Asia/Kolkata")
+        )
 
-            member_status = "Paused"
+        # -------------------------------------------------
+        # Automatically resume expired pauses
+        # -------------------------------------------------
 
-        elif member.expiry_date:
+        auto_resume_member(member, today)
 
-            today = timezone.localdate()
+        # -------------------------------------------------
+        # Update membership status safely
+        # -------------------------------------------------
 
-            if member.expiry_date < today:
-                days_expired = (today -member.expiry_date).days
-                if days_expired <= 7:
-                    member_status = "Expired"
-                else:
-                    member_status = "Blocked"
-            else:
-                member_status = "Active"
-        else:
-            member_status = "Active"
-        if member.status != member_status:
-            member.status = member_status
-            member.save(
-                update_fields=["status"]
-            )
 
-            
+
         # -------------------------------------------------
         # Membership pause policy and usage
         # -------------------------------------------------
+
         policy = get_pause_policy(member)
 
         _, pause_count, pause_days_used = (
@@ -1253,18 +1641,15 @@ def get_member(request, member_id):
         )
 
         pause_days_remaining = max(
-            0, policy["max_days"] - pause_days_used
+            0,
+            policy["max_days"] - pause_days_used
         )
 
         remaining_pause_requests = max(
-            0, policy["max_requests"] - pause_count
+            0,
+            policy["max_requests"] - pause_count
         )
 
-
-        print("MEMBER ID:", member.id)
-        print("MBID:", member.mbid)
-        print("EXPIRY DATE:", member.expiry_date)
-        print("DATABASE:", member._state.db)
         # -------------------------------------------------
         # Response
         # -------------------------------------------------
@@ -1276,6 +1661,7 @@ def get_member(request, member_id):
                 "name": member.name,
                 "phone": member.phone,
                 "email": member.email,
+
                 "plan": (
                     {
                         "id": member.plan.id,
@@ -1298,7 +1684,9 @@ def get_member(request, member_id):
                 ),
 
                 "join_date": member.join_date,
+
                 "status": member_status,
+
                 "photo": (
                     member.photo.url
                     if member.photo
@@ -1315,8 +1703,11 @@ def get_member(request, member_id):
                 "location": member.location,
                 "adhaar_number": member.adhaar_number,
                 "gender": member.gender,
+
                 "paid_amount": member.paid_amount,
+
                 "due_amount": member.due_amount,
+
                 "expiry_date": (
                     member.expiry_date.isoformat()
                     if member.expiry_date
@@ -1326,34 +1717,65 @@ def get_member(request, member_id):
                 "is_paused": member.is_paused,
 
                 "max_pause_days": policy["max_days"],
+
                 "max_pause_requests": policy["max_requests"],
+
                 "pause_days_used": pause_days_used,
+
                 "pause_days_remaining": pause_days_remaining,
+
                 "pause_count": pause_count,
-                "remaining_pause_requests": remaining_pause_requests,
+
+                "remaining_pause_requests": (
+                    remaining_pause_requests
+                ),
+
                 "pause_start_date": (
                     member.pause_start_date.isoformat()
                     if member.pause_start_date
                     else None
                 ),
+
                 "membership_start_date": (
-                member.membership_start_date.isoformat()
-                if member.membership_start_date
-                else None
-            ),
+                    member.membership_start_date.isoformat()
+                    if member.membership_start_date
+                    else None
+                ),
 
                 "used_pause_days": member.used_pause_days,
+
                 "pause_expiry_date": (
                     member.pause_expiry_date.isoformat()
                     if member.pause_expiry_date
                     else None
-                ),},status=200)
+                ),
+            },
+
+            status=200
+        )
 
     except Member.DoesNotExist:
-        return JsonResponse({"error": "Member not found"},status=404)
-    except Exception as e:
-        return JsonResponse({"error": str(e)},status=500)
-    
+
+        return JsonResponse(
+            {
+                "error": "Member not found"
+            },
+            status=404
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Unable to retrieve member %s",
+            member_id
+        )
+
+        return JsonResponse(
+            {
+                "error": "Unable to retrieve member details."
+            },
+            status=500
+        )
 
 
 @api_view(["POST"])
@@ -5380,6 +5802,148 @@ def resume_member(request, member_id):
         "is_paused": member.is_paused
     })
 
+
+def prepare_paid_member_access(member):
+
+    # -------------------------------------------------
+    # Check queue configuration
+    # -------------------------------------------------
+
+    if not getattr(
+        settings,
+        "BIOMETRIC_ACCESS_QUEUE_ENABLED",
+        False
+    ):
+
+        return {
+            "status": "disabled",
+            "message": "Biometric access queue is disabled.",
+        }
+
+    # -------------------------------------------------
+    # Validate full payment
+    # -------------------------------------------------
+
+    try:
+
+        due_amount = Decimal(
+            str(member.due_amount)
+        )
+
+        if (
+            not due_amount.is_finite()
+            or due_amount < 0
+        ):
+
+            raise ValueError(
+                "Invalid outstanding amount."
+            )
+
+    except (InvalidOperation, ValueError, TypeError):
+
+        return {
+            "status": "not_eligible",
+            "message": "Invalid outstanding amount.",
+        }
+
+    if due_amount > 0:
+
+        return {
+            "status": "awaiting_payment",
+
+            "message": (
+                "Complete the full membership payment "
+                "before restoring biometric access."
+            ),
+        }
+
+    # -------------------------------------------------
+    # Validate membership
+    # -------------------------------------------------
+
+    if (
+        member.is_deleted
+        or member.is_paused
+        or not member.expiry_date
+    ):
+
+        return {
+            "status": "not_eligible",
+
+            "message": (
+                "Membership is not eligible "
+                "for access restoration."
+            ),
+        }
+
+    today = timezone.localdate(
+        timezone=ZoneInfo("Asia/Kolkata")
+    )
+
+    current_status = calculate_member_status(
+        member,
+        today,
+        grace_days=get_membership_grace_days(),
+    )
+
+    if current_status != "Active":
+
+        return {
+            "status": "not_eligible",
+            "message": "Membership is not currently active.",
+        }
+
+    if member.status != current_status:
+
+        return {
+            "status": "not_ready",
+            "message": (
+                "Membership status synchronization required."
+            ),
+        }
+
+    # -------------------------------------------------
+    # Create queue request
+    # Database only - No live device commands
+    # -------------------------------------------------
+
+    try:
+
+        with transaction.atomic():
+
+            sync = queue_member_access(
+                member,
+                action=BiometricAccessSync.Action.RESTORE,
+            )
+
+        return {
+            "status": sync.status,
+
+            "sync_id": sync.pk,
+
+            "revision": sync.revision,
+
+            "message": (
+                "Biometric access synchronization "
+                "request prepared."
+            ),
+        }
+
+    except Exception:
+
+        logger.exception(
+            "Unable to queue paid member biometric access %s",
+            member.pk
+        )
+
+        return {
+            "status": "failed",
+
+            "message": (
+                "Membership information saved, but biometric "
+                "synchronization could not be queued."
+            ),
+        }
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def renew_member(request, member_id):
@@ -5387,12 +5951,14 @@ def renew_member(request, member_id):
     tenant = get_tenant(request)
 
     if tenant is None:
+
         return JsonResponse({
             "success": False,
             "error": "User is not assigned to a tenant."
         }, status=403)
 
     if request.user.role == "STAFF":
+
         return JsonResponse({
             "success": False,
             "error": "Staff members are not allowed to renew members."
@@ -5401,6 +5967,7 @@ def renew_member(request, member_id):
     plan_id = request.data.get("plan")
 
     if not plan_id:
+
         return JsonResponse({
             "success": False,
             "error": "Plan is required."
@@ -5411,12 +5978,14 @@ def renew_member(request, member_id):
     # -------------------------------------------------
 
     try:
+
         plan = Plan.objects.get(
             id=plan_id,
             tenant=tenant
         )
 
     except (Plan.DoesNotExist, ValueError, TypeError):
+
         return JsonResponse({
             "success": False,
             "error": "Invalid plan for this tenant."
@@ -5427,15 +5996,18 @@ def renew_member(request, member_id):
     # -------------------------------------------------
 
     try:
+
         duration = int(plan.duration)
 
     except (ValueError, TypeError):
+
         return JsonResponse({
             "success": False,
             "error": "Invalid plan duration."
         }, status=400)
 
     if duration <= 0:
+
         return JsonResponse({
             "success": False,
             "error": "Plan duration must be greater than zero."
@@ -5446,9 +6018,11 @@ def renew_member(request, member_id):
     # -------------------------------------------------
 
     try:
+
         plan_amount = Decimal(str(plan.price))
 
         if not plan_amount.is_finite() or plan_amount < 0:
+
             raise ValueError("Invalid plan amount")
 
         plan_amount = plan_amount.quantize(
@@ -5456,20 +6030,30 @@ def renew_member(request, member_id):
         )
 
     except (InvalidOperation, ValueError, TypeError):
+
         return JsonResponse({
             "success": False,
             "error": "Invalid plan amount."
         }, status=400)
 
-    today = timezone.localdate()
+    # -------------------------------------------------
+    # Indian membership date - AWS compatible
+    # -------------------------------------------------
+
+    today = timezone.localdate(
+        timezone=ZoneInfo("Asia/Kolkata")
+    )
+
+    grace_days = get_membership_grace_days()
 
     with transaction.atomic():
 
         # -------------------------------------------------
-        # Get member
+        # Get member with database row lock
         # -------------------------------------------------
 
         try:
+
             member = Member.objects.select_for_update().get(
                 id=member_id,
                 tenant=tenant,
@@ -5478,6 +6062,7 @@ def renew_member(request, member_id):
             )
 
         except Member.DoesNotExist:
+
             return JsonResponse({
                 "success": False,
                 "error": "Member not found or access denied."
@@ -5488,27 +6073,62 @@ def renew_member(request, member_id):
         # -------------------------------------------------
 
         if member.is_paused:
+
             return JsonResponse({
                 "success": False,
-                "error": "Resume the member before renewing the membership."
+
+                "error": (
+                    "Resume the member before renewing "
+                    "the membership."
+                )
             }, status=400)
 
         # -------------------------------------------------
-        # Check previous outstanding dues
+        # Validate previous outstanding fees
         # -------------------------------------------------
 
-        previous_due = Decimal(
-            str(member.due_amount or 0)
-        ).quantize(Decimal("0.01"))
+        try:
 
-        if previous_due > 0:
+            previous_due = Decimal(
+                str(member.due_amount)
+            )
+
+            if (
+                not previous_due.is_finite()
+                or previous_due < 0
+            ):
+
+                raise ValueError(
+                    "Invalid outstanding amount"
+                )
+
+            previous_due = previous_due.quantize(
+                Decimal("0.01")
+            )
+
+        except (InvalidOperation, ValueError, TypeError):
+
             return JsonResponse({
                 "success": False,
+                "error": "Invalid previous outstanding amount."
+            }, status=400)
+
+        # -------------------------------------------------
+        # Prevent loss of previous outstanding fees
+        # -------------------------------------------------
+
+        if previous_due > 0:
+
+            return JsonResponse({
+                "success": False,
+
                 "error": (
                     f"Please clear the previous outstanding "
                     f"amount of ₹{previous_due} before renewal."
                 ),
+
                 "due_amount": float(previous_due)
+
             }, status=400)
 
         # -------------------------------------------------
@@ -5519,13 +6139,16 @@ def renew_member(request, member_id):
         previous_expiry_date = member.expiry_date
 
         if previous_expiry_date is None:
+
             return JsonResponse({
                 "success": False,
+
                 "error": (
                     "Member expiry date is missing. "
                     "Please update the membership expiry date "
                     "before renewal."
                 )
+
             }, status=400)
 
         renewal_start_date = previous_expiry_date
@@ -5552,6 +6175,7 @@ def renew_member(request, member_id):
         # -------------------------------------------------
 
         member.paid_amount = 0
+
         member.due_amount = float(plan_amount)
 
         # -------------------------------------------------
@@ -5559,25 +6183,22 @@ def renew_member(request, member_id):
         # -------------------------------------------------
 
         member.used_pause_days = 0
+
         member.is_paused = False
+
         member.pause_start_date = None
+
         member.pause_expiry_date = None
 
         # -------------------------------------------------
-        # Calculate member status
+        # Calculate membership status
         # -------------------------------------------------
 
-        if new_expiry_date >= today:
-
-            member.status = "Active"
-
-        elif (today - new_expiry_date).days <= 7:
-
-            member.status = "Expired"
-
-        else:
-
-            member.status = "Blocked"
+        member.status = calculate_member_status(
+            member,
+            today,
+            grace_days=grace_days,
+        )
 
         # -------------------------------------------------
         # Save member
@@ -5593,27 +6214,123 @@ def renew_member(request, member_id):
             "is_paused",
             "pause_start_date",
             "pause_expiry_date",
-            "status"
+            "status",
         ])
 
+        # -------------------------------------------------
+        # Queue biometric access only if fully paid
+        # Database only - No live device commands
+        # -------------------------------------------------
+
+        biometric_queue = prepare_paid_member_access(
+            member
+        )
+
+    # -------------------------------------------------
+    # Membership pause policy
+    # -------------------------------------------------
+
     policy = get_pause_policy(member)
+
+    # -------------------------------------------------
+    # Prepare biometric access synchronization
+    # PREVIEW ONLY
+    # -------------------------------------------------
+
+    biometric_access = {
+        "status": "not_eligible",
+
+        "message": (
+            "Membership is not eligible "
+            "for access restoration."
+        ),
+    }
+
+    if member.status == "Active":
+
+        if plan_amount > 0:
+
+            biometric_access = {
+                "status": "awaiting_payment",
+
+                "message": (
+                    "Membership renewed successfully. "
+                    "Complete the full payment before "
+                    "restoring biometric access."
+                ),
+            }
+
+        else:
+
+            try:
+
+                preview = sync_renewed_member_access(
+                    member,
+                    grace_days=grace_days,
+                    allow_outstanding_dues=False,
+                    execute=False,
+                )
+
+                biometric_access = {
+                    "status": "preview_ready",
+
+                    "message": (
+                        "Biometric access synchronization "
+                        "prepared."
+                    ),
+
+                    "details": preview,
+                }
+
+            except ValueError as exc:
+
+                biometric_access = {
+                    "status": "not_ready",
+                    "message": str(exc),
+                }
+
+            except Exception:
+
+                logger.exception(
+                    "Unable to prepare biometric access "
+                    "for renewed member %s",
+                    member.pk
+                )
+
+                biometric_access = {
+                    "status": "failed",
+
+                    "message": (
+                        "Unable to prepare biometric access "
+                        "synchronization."
+                    ),
+                }
+
+    # -------------------------------------------------
+    # Include biometric queue information
+    # -------------------------------------------------
+
+    biometric_access["queue"] = biometric_queue
 
     # -------------------------------------------------
     # Response
     # -------------------------------------------------
 
     return JsonResponse({
+
         "success": True,
+
         "message": "Plan renewed successfully.",
 
         "member_id": member.id,
+
         "member_name": member.name,
 
         "plan": {
             "id": plan.id,
             "name": plan.name,
             "duration": plan.duration,
-            "price": plan.price
+            "price": plan.price,
         },
 
         "renewal_date": today.isoformat(),
@@ -5634,13 +6351,18 @@ def renew_member(request, member_id):
 
         "due_amount": member.due_amount,
 
-        "payment_completed": member.due_amount <= 0,
+        "payment_completed": (
+            member.due_amount == 0
+        ),
 
         "pause_policy": policy,
 
-        "status": member.status
+        "status": member.status,
+
+        "biometric_access": biometric_access,
 
     }, status=200)
+
 
 
 @api_view(["POST"])
@@ -5654,6 +6376,7 @@ def add_member_payment(request, member_id):
     # -------------------------------------------------
 
     if tenant is None:
+
         return JsonResponse(
             {"error": "User is not assigned to a tenant"},
             status=403
@@ -5670,9 +6393,12 @@ def add_member_payment(request, member_id):
         )
 
         if not amount.is_finite():
+
             raise ValueError("Invalid amount")
 
-        amount = amount.quantize(Decimal("0.01"))
+        amount = amount.quantize(
+            Decimal("0.01")
+        )
 
     except (InvalidOperation, ValueError, TypeError):
 
@@ -5700,7 +6426,7 @@ def add_member_payment(request, member_id):
         "cash",
         "upi",
         "card",
-        "bank"
+        "bank",
     ]:
 
         return JsonResponse(
@@ -5713,8 +6439,7 @@ def add_member_payment(request, member_id):
         with transaction.atomic():
 
             # -------------------------------------------------
-            # Get active (not deleted) member
-            # Lock member to prevent concurrent payment updates
+            # Get member with database row lock
             # -------------------------------------------------
 
             member = (
@@ -5729,16 +6454,49 @@ def add_member_payment(request, member_id):
             )
 
             # -------------------------------------------------
-            # Existing payment details
+            # Validate existing payment information
             # -------------------------------------------------
 
-            current_paid = Decimal(
-                str(member.paid_amount or 0)
-            ).quantize(Decimal("0.01"))
+            try:
 
-            current_due = Decimal(
-                str(member.due_amount or 0)
-            ).quantize(Decimal("0.01"))
+                current_paid = Decimal(
+                    str(member.paid_amount)
+                )
+
+                current_due = Decimal(
+                    str(member.due_amount)
+                )
+
+                if (
+                    not current_paid.is_finite()
+                    or not current_due.is_finite()
+                    or current_paid < 0
+                    or current_due < 0
+                ):
+
+                    raise ValueError(
+                        "Invalid existing payment information"
+                    )
+
+                current_paid = current_paid.quantize(
+                    Decimal("0.01")
+                )
+
+                current_due = current_due.quantize(
+                    Decimal("0.01")
+                )
+
+            except (InvalidOperation, ValueError, TypeError):
+
+                return JsonResponse(
+                    {
+                        "error": (
+                            "Invalid existing membership "
+                            "payment information."
+                        )
+                    },
+                    status=400
+                )
 
             # -------------------------------------------------
             # Due amount validation
@@ -5748,8 +6506,9 @@ def add_member_payment(request, member_id):
 
                 return JsonResponse(
                     {
-                        "error":
-                        "Membership fee already fully paid"
+                        "error": (
+                            "Membership fee already fully paid"
+                        )
                     },
                     status=400
                 )
@@ -5758,8 +6517,10 @@ def add_member_payment(request, member_id):
 
                 return JsonResponse(
                     {
-                        "error":
-                        f"Amount cannot exceed due amount ₹{current_due}"
+                        "error": (
+                            f"Amount cannot exceed "
+                            f"due amount ₹{current_due}"
+                        )
                     },
                     status=400
                 )
@@ -5773,6 +6534,10 @@ def add_member_payment(request, member_id):
             updated_due = max(
                 current_due - amount,
                 Decimal("0.00")
+            )
+
+            payment_completed = (
+                updated_due == Decimal("0.00")
             )
 
             # -------------------------------------------------
@@ -5811,45 +6576,67 @@ def add_member_payment(request, member_id):
                 ]
             )
 
+            # -------------------------------------------------
+            # Queue access restoration after full payment
+            # Database only - No live device commands
+            # -------------------------------------------------
+
+            if payment_completed:
+
+                biometric_queue = prepare_paid_member_access(
+                    member
+                )
+
+            else:
+
+                biometric_queue = {
+                    "status": "awaiting_payment",
+
+                    "message": (
+                        "Remaining membership fees must "
+                        "be paid before access restoration."
+                    ),
+                }
+
         # -------------------------------------------------
         # Success response
         # -------------------------------------------------
 
-        return JsonResponse(
-            {
-                "message": "Member payment recorded",
+        return JsonResponse({
 
-                "income_id": income.id,
+            "message": "Member payment recorded",
 
-                "member_id": member.id,
+            "income_id": income.id,
 
-                "member_name": member.name,
+            "member_id": member.id,
 
-                "amount_received": float(amount),
+            "member_name": member.name,
 
-                "paid_amount": member.paid_amount,
+            "amount_received": float(amount),
 
-                "due_amount": member.due_amount,
+            "paid_amount": member.paid_amount,
 
-                "payment_method": payment_method,
+            "due_amount": member.due_amount,
 
-                "payment_completed": (
-                    updated_due == Decimal("0.00")
-                ),
+            "payment_method": payment_method,
+
+            "payment_completed": payment_completed,
+
+            "biometric_access": {
+                "status": biometric_queue["status"],
+                "queue": biometric_queue,
             },
-            status=201
-        )
+
+        }, status=201)
 
     except Member.DoesNotExist:
 
         return JsonResponse(
             {
-                "error":
-                "Member not found or access denied"
+                "error": "Member not found or access denied"
             },
             status=404
         )
-
 
 # ============================================================
 # ENQUIRY
@@ -8403,7 +9190,6 @@ def calculate_growth(current, previous):
     return round(((current - previous) / previous) * 100, 2)
 
 
-from django.conf import settings
 from django.db.models import Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
@@ -8915,7 +9701,6 @@ def unlink_biometric_employee(request, mapping_id):
 
 import logging
 import xml.etree.ElementTree as ET
-from zoneinfo import ZoneInfo
 
 from django.db.models import Q
 from django.utils import timezone
