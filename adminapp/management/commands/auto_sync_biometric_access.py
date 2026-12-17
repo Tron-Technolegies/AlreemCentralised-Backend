@@ -86,6 +86,11 @@ class Command(BaseCommand):
             action="store_true",
         )
 
+        parser.add_argument(
+            "--restore-only",
+            action="store_true",
+        )
+
     # =================================================
     # Main command
     # =================================================
@@ -99,6 +104,7 @@ class Command(BaseCommand):
         device_serial = options["device_serial"]
         apply = options["apply"]
         execute = options["execute"]
+        restore_only = options["restore_only"]
 
         counters = Counter()
 
@@ -243,7 +249,7 @@ class Command(BaseCommand):
 
         # Freeze the list of member IDs for this run
 
-        member_ids = list(
+        member_ids = [] if restore_only else list(
             members.values_list("pk", flat=True)
         )
 
@@ -330,6 +336,12 @@ class Command(BaseCommand):
 
             requests = requests.filter(
                 member_id=member_id
+            )
+
+        if restore_only:
+
+            requests = requests.filter(
+                action=BiometricAccessSync.Action.RESTORE
             )
 
         counters["pending_requests"] = requests.count()
