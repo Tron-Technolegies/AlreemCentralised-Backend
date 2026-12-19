@@ -306,15 +306,30 @@ def call_saved_soap(
             "eSSL SOAP connection."
         )
 
+    soap_parameters = {
+        **parameters,
+        "UserName": connection.soap_username,
+        "Password": decrypt_password(
+            connection.encrypted_password
+        ),
+    }
+
+    if method == "DeviceCommand_BlockUnBlockUser":
+
+        soap_parameters = {
+            key: soap_parameters[key]
+            for key in (
+                "UserName",
+                "Password",
+                "DeviceSerialNumber",
+                "EmployeeCode",
+                "BlockUser",
+            )
+        }
+
     return call_essl(
         method,
-        {
-            **parameters,
-            "UserName": connection.soap_username,
-            "Password": decrypt_password(
-                connection.encrypted_password
-            ),
-        },
+        soap_parameters,
         connection=connection,
     )
 
