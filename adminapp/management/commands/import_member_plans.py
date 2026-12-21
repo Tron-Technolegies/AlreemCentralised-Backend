@@ -297,9 +297,18 @@ class Command(BaseCommand):
 
         for _, row in schemes.iterrows():
 
-            scheme_id = normalize_id(row.iloc[0])
+            raw_scheme_id = str(row.iloc[0]).strip()
+
+            scheme_id = normalize_id(raw_scheme_id)
 
             scheme_name = normalize_name(row.iloc[1])
+
+            # Repair verified MR Gym scheme ID 9.
+            if (
+                raw_scheme_id == "��9"
+                and scheme_name == "1 month only"
+            ):
+                scheme_id = "9"
 
             if not scheme_id or not scheme_name:
                 continue
