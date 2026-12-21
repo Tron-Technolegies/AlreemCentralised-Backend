@@ -1,4 +1,7 @@
+
 from pathlib import Path
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 import re
 
 import pandas as pd
@@ -6,31 +9,35 @@ import pandas as pd
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from adminapp.models import Member, Plan
+from adminapp.models import Member, Plan, Tenant
 
 
 def normalize_id(value):
+
     if pd.isna(value):
         return None
 
     value = str(value).strip()
 
-    if not value:
-        return None
-
     try:
-        number = float(value)
-        if number.is_integer():
+
+        number = Decimal(value)
+
+        if (
+            number.is_finite()
+            and number == number.to_integral_value()
+            and number >= 0
+        ):
             return str(int(number))
-    except (ValueError, OverflowError):
+
+    except (InvalidOperation, ValueError):
         pass
 
-    # Recover IDs containing encoding replacement characters,
-    # only when the remaining portion is unambiguous.
-    return value
+    return None
 
 
 def normalize_name(value):
+
     if pd.isna(value):
         return ""
 
@@ -43,7 +50,7 @@ def normalize_name(value):
 
 class Command(BaseCommand):
 
-    help = "Map existing members to existing plans using GymCare schemes"
+    help = "Map existing MR Gym members to existing membership plans"
 
     def add_arguments(self, parser):
 
@@ -63,8 +70,15 @@ class Command(BaseCommand):
             required=True
         )
 
-        parser.add_argument(
+        mode = parser.add_mutually_exclusive_group()
+
+        mode.add_argument(
             "--dry-run",
+            action="store_true"
+        )
+
+        mode.add_argument(
+            "--apply",
             action="store_true"
         )
 
@@ -79,26 +93,42 @@ class Command(BaseCommand):
         )
 
         tenant_id = options["tenant_id"]
-        dry_run = options["dry_run"]
 
-        if not memberships_file.exists():
+        apply = options["apply"]
+
+        # -----------------------------------------
+        # VALIDATE TENANT AND FILES
+        # -----------------------------------------
+
+        if not Tenant.objects.filter(
+            pk=tenant_id
+        ).exists():
+
+            raise CommandError("Invalid tenant ID.")
+
+        if not memberships_file.is_file():
+
             raise CommandError(
-                f"Memberships file not found: {memberships_file}"
+                f"Members file not found: {memberships_file}"
             )
 
-        if not schemes_file.exists():
+        if not schemes_file.is_file():
+
             raise CommandError(
                 f"Schemes file not found: {schemes_file}"
             )
 
         # -----------------------------------------
-        # READ MEMBERSHIPS EXCEL
+        # READ MEMBERS EXCEL
         # -----------------------------------------
 
         memberships = pd.read_excel(
             memberships_file,
-            engine="xlrd" if memberships_file.suffix.lower() == ".xls"
-            else "openpyxl",
+            engine=(
+                "xlrd"
+                if memberships_file.suffix.lower() == ".xls"
+                else "openpyxl"
+            ),
             dtype=object
         )
 
@@ -107,133 +137,45 @@ class Command(BaseCommand):
             for col in memberships.columns
         ]
 
+        # -----------------------------------------
+        # SUPPORT FRESH MEMBERS EXCEL
+        # -----------------------------------------
+
+        fresh_export = {
+            "MBID",
+            "MBMEMBERID",
+            "MBSCHEME"
+        }.issubset(memberships.columns)
+
+        if fresh_export:
+
+            memberships = memberships.rename(
+                columns={
+                    "MBMEMBERID": "MSMEMBER",
+                    "MBSCHEME": "MSSCHEME"
+                }
+            )
+
+            self.stdout.write(
+                "Detected fresh MR Gym member export."
+            )
+
+        # -----------------------------------------
+        # VALIDATE REQUIRED COLUMNS
+        # -----------------------------------------
+
         required_columns = [
             "MSMEMBER",
             "MSSCHEME"
         ]
 
         for column in required_columns:
+
             if column not in memberships.columns:
+
                 raise CommandError(
-                    f"MEMBERSHIPS missing {column}. "
-                    f"Found: {list(memberships.columns)}"
+                    f"Missing required column: {column}"
                 )
-
-        # -----------------------------------------
-        # READ SCHEMES EXCEL WITHOUT HEADERS
-        # -----------------------------------------
-
-        schemes = pd.read_excel(
-            schemes_file,
-            header=None,
-            engine="xlrd" if schemes_file.suffix.lower() == ".xls"
-            else "openpyxl",
-            dtype=object
-        )
-
-        if schemes.shape[1] < 2:
-            raise CommandError(
-                "SCHEMES Excel must contain at least 2 columns"
-            )
-
-        schemes = schemes.iloc[:, :2].copy()
-
-        schemes.columns = [
-            "SCID",
-            "SCNAME"
-        ]
-
-        # -----------------------------------------
-        # BUILD SCHEME LOOKUP
-        # -----------------------------------------
-
-        scheme_lookup = {}
-        ambiguous_schemes = set()
-
-        for _, row in schemes.iterrows():
-
-            scheme_id = normalize_id(row["SCID"])
-            scheme_name = normalize_name(row["SCNAME"])
-
-            if not scheme_id or not scheme_name:
-                continue
-
-            # Skip corrupted IDs instead of guessing
-            if not scheme_id.isdigit():
-                self.stdout.write(
-                    self.style.WARNING(
-                        f"Skipping invalid scheme ID: {scheme_id}"
-                    )
-                )
-                continue
-
-            if (
-                scheme_id in scheme_lookup
-                and scheme_lookup[scheme_id] != scheme_name
-            ):
-                ambiguous_schemes.add(scheme_id)
-                continue
-
-            scheme_lookup[scheme_id] = scheme_name
-
-        for scheme_id in ambiguous_schemes:
-            scheme_lookup.pop(scheme_id, None)
-
-        # -----------------------------------------
-        # FETCH EXISTING PLANS
-        # -----------------------------------------
-
-        plans = Plan.objects.filter(
-            tenant_id=tenant_id
-        )
-
-        plan_lookup = {}
-        ambiguous_plans = set()
-
-        for plan in plans:
-
-            plan_name = normalize_name(plan.name)
-
-            if not plan_name:
-                continue
-
-            if plan_name in plan_lookup:
-                ambiguous_plans.add(plan_name)
-            else:
-                plan_lookup[plan_name] = plan
-
-        for plan_name in ambiguous_plans:
-            plan_lookup.pop(plan_name, None)
-
-        # -----------------------------------------
-        # FETCH EXISTING MEMBERS
-        # -----------------------------------------
-
-        members = Member.objects.filter(
-            tenant_id=tenant_id
-        )
-
-        member_lookup = {}
-        ambiguous_members = set()
-
-        for member in members:
-
-            mbid = normalize_id(member.mbid)
-
-            if not mbid:
-                continue
-
-            if mbid in member_lookup:
-                ambiguous_members.add(mbid)
-            else:
-                member_lookup[mbid] = member
-
-        for mbid in ambiguous_members:
-            member_lookup.pop(mbid, None)
-
-        # -----------------------------------------
-        # SELECT LATEST MEMBERSHIP PER MEMBER
-        # -----------------------------------------
 
         memberships["_mbid"] = memberships[
             "MSMEMBER"
@@ -243,47 +185,147 @@ class Command(BaseCommand):
             "MSSCHEME"
         ].apply(normalize_id)
 
-        if "VID" in memberships.columns:
-            memberships["_vid"] = pd.to_numeric(
-                memberships["VID"],
-                errors="coerce"
-            )
-        else:
-            memberships["_vid"] = range(
-                len(memberships)
-            )
+        # -----------------------------------------
+        # VALIDATE FRESH MEMBER IDS
+        # -----------------------------------------
 
-        if "MSSTARTDT" in memberships.columns:
+        if fresh_export:
 
-            memberships["_start"] = pd.to_datetime(
-                memberships["MSSTARTDT"],
-                errors="coerce"
-            )
+            memberships["_software_id"] = memberships[
+                "MBID"
+            ].apply(normalize_id)
 
-            memberships = memberships.sort_values(
-                ["_start", "_vid"],
-                na_position="first",
-                kind="stable"
-            )
+            if memberships["_mbid"].isna().any():
 
-        else:
-            memberships = memberships.sort_values(
-                "_vid",
-                na_position="first",
-                kind="stable"
-            )
+                raise CommandError(
+                    "Fresh Excel contains invalid biometric IDs."
+                )
 
-        memberships = memberships.dropna(
-            subset=["_mbid"]
-        )
+            if memberships["_software_id"].isna().any():
 
-        memberships = memberships.drop_duplicates(
-            subset=["_mbid"],
-            keep="last"
-        )
+                raise CommandError(
+                    "Fresh Excel contains invalid software IDs."
+                )
+
+            if memberships["_mbid"].duplicated().any():
+
+                raise CommandError(
+                    "Duplicate biometric IDs found in fresh Excel."
+                )
+
+            if memberships["_software_id"].duplicated().any():
+
+                raise CommandError(
+                    "Duplicate software IDs found in fresh Excel."
+                )
 
         # -----------------------------------------
-        # UPDATE MEMBER PLAN ONLY
+        # SUPPORT OLD MEMBERSHIPS EXCEL
+        # -----------------------------------------
+
+        else:
+
+            if "VID" in memberships.columns:
+
+                memberships["_vid"] = pd.to_numeric(
+                    memberships["VID"],
+                    errors="coerce"
+                )
+
+            else:
+
+                memberships["_vid"] = range(
+                    len(memberships)
+                )
+
+            if "MSSTARTDT" in memberships.columns:
+
+                memberships["_start"] = pd.to_datetime(
+                    memberships["MSSTARTDT"],
+                    errors="coerce"
+                )
+
+                memberships = memberships.sort_values(
+                    ["_start", "_vid"],
+                    na_position="first",
+                    kind="stable"
+                )
+
+            else:
+
+                memberships = memberships.sort_values(
+                    "_vid",
+                    na_position="first",
+                    kind="stable"
+                )
+
+            memberships = memberships.dropna(
+                subset=["_mbid"]
+            )
+
+            memberships = memberships.drop_duplicates(
+                subset=["_mbid"],
+                keep="last"
+            )
+
+        # -----------------------------------------
+        # READ SCHEMES EXCEL
+        # -----------------------------------------
+
+        schemes = pd.read_excel(
+            schemes_file,
+            header=None,
+            engine=(
+                "xlrd"
+                if schemes_file.suffix.lower() == ".xls"
+                else "openpyxl"
+            ),
+            dtype=object
+        )
+
+        if schemes.shape[1] < 2:
+
+            raise CommandError(
+                "SCHEMES Excel must contain at least two columns."
+            )
+
+        # -----------------------------------------
+        # BUILD ORIGINAL SCHEME LOOKUP
+        # -----------------------------------------
+
+        scheme_lookup = defaultdict(set)
+
+        for _, row in schemes.iterrows():
+
+            scheme_id = normalize_id(row.iloc[0])
+
+            scheme_name = normalize_name(row.iloc[1])
+
+            if not scheme_id or not scheme_name:
+                continue
+
+            scheme_lookup[scheme_id].add(
+                scheme_name
+            )
+
+        # -----------------------------------------
+        # FETCH EXISTING DJANGO PLANS
+        # -----------------------------------------
+
+        plan_lookup = defaultdict(list)
+
+        plans = Plan.objects.filter(
+            tenant_id=tenant_id
+        )
+
+        for plan in plans:
+
+            plan_lookup[
+                normalize_name(plan.name)
+            ].append(plan)
+
+        # -----------------------------------------
+        # INITIALIZE COUNTERS
         # -----------------------------------------
 
         updated = 0
@@ -291,101 +333,247 @@ class Command(BaseCommand):
         member_not_found = 0
         scheme_not_found = 0
         plan_not_found = 0
-        skipped = 0
+        ambiguous = 0
+        invalid = 0
+
+        review_reasons = defaultdict(int)
+
+        mapping_summary = defaultdict(int)
 
         self.stdout.write(
-            self.style.WARNING(
-                f"Mapping member plans for tenant {tenant_id}"
-            )
+            f"Tenant ID: {tenant_id}"
         )
 
-        if dry_run:
-            self.stdout.write(
-                self.style.WARNING(
-                    "DRY RUN - Database will not change"
-                )
-            )
+        self.stdout.write(
+            f"Excel member records: {len(memberships)}"
+        )
+
+        self.stdout.write(
+            "APPLY MODE" if apply else
+            "PREVIEW MODE - No database changes"
+        )
+
+        # -----------------------------------------
+        # MAP MEMBER PLANS
+        # -----------------------------------------
 
         with transaction.atomic():
+
+            members = Member.objects.filter(
+                tenant_id=tenant_id,
+                is_deleted=False
+            )
+
+            if apply:
+
+                members = members.select_for_update()
+
+            member_lookup = defaultdict(list)
+
+            for member in members:
+
+                mbid = normalize_id(member.mbid)
+
+                if mbid:
+
+                    member_lookup[mbid].append(
+                        member
+                    )
 
             for _, row in memberships.iterrows():
 
                 mbid = row["_mbid"]
+
                 scheme_id = row["_scheme_id"]
 
                 if not mbid or not scheme_id:
-                    skipped += 1
+
+                    invalid += 1
+
                     continue
 
-                if mbid in ambiguous_members:
-                    skipped += 1
-                    continue
+                # ---------------------------------
+                # FIND EXISTING MEMBER
+                # ---------------------------------
 
-                member = member_lookup.get(mbid)
+                matching_members = member_lookup.get(
+                    mbid,
+                    []
+                )
 
-                if member is None:
+                if not matching_members:
+
                     member_not_found += 1
+
                     continue
 
-                scheme_name = scheme_lookup.get(
-                    scheme_id
+                if len(matching_members) != 1:
+
+                    ambiguous += 1
+
+                    continue
+
+                member = matching_members[0]
+
+                # Verify both IDs for fresh imports.
+
+                if fresh_export:
+
+                    if str(member.pk) != row["_software_id"]:
+
+                        ambiguous += 1
+
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Software ID mismatch: MBID {mbid}"
+                            )
+                        )
+
+                        continue
+
+                # ---------------------------------
+                # FIND ORIGINAL SCHEME
+                # ---------------------------------
+
+                scheme_names = scheme_lookup.get(
+                    scheme_id,
+                    set()
                 )
 
-                if scheme_name is None:
+                if not scheme_names:
+
                     scheme_not_found += 1
+
+                    review_reasons[
+                        f"Missing scheme ID {scheme_id}"
+                    ] += 1
+
                     continue
 
-                plan = plan_lookup.get(
-                    scheme_name
+                if len(scheme_names) != 1:
+
+                    ambiguous += 1
+
+                    review_reasons[
+                        f"Ambiguous scheme ID {scheme_id}"
+                    ] += 1
+
+                    continue
+
+                scheme_name = next(
+                    iter(scheme_names)
                 )
 
-                if plan is None:
+                # ---------------------------------
+                # FIND DJANGO PLAN BY NAME
+                # ---------------------------------
+
+                matching_plans = plan_lookup.get(
+                    scheme_name,
+                    []
+                )
+
+                if not matching_plans:
+
                     plan_not_found += 1
 
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"Plan not found: {scheme_name} "
-                            f"| MBID: {mbid}"
-                        )
-                    )
+                    review_reasons[
+                        f"Missing plan: {scheme_name}"
+                    ] += 1
+
                     continue
+
+                if len(matching_plans) != 1:
+
+                    ambiguous += 1
+
+                    review_reasons[
+                        f"Ambiguous plan: {scheme_name}"
+                    ] += 1
+
+                    continue
+
+                plan = matching_plans[0]
+
+                mapping_summary[plan.name] += 1
+
+                # ---------------------------------
+                # SKIP ALREADY CORRECT PLAN
+                # ---------------------------------
 
                 if member.plan_id == plan.pk:
+
                     unchanged += 1
+
                     continue
 
-                self.stdout.write(
-                    f"MBID: {mbid} | "
-                    f"Member: {member.name} | "
-                    f"Scheme: {scheme_name} | "
-                    f"Plan ID: {plan.pk}"
-                )
+                # ---------------------------------
+                # UPDATE ONLY PLAN ID
+                # ---------------------------------
 
-                if not dry_run:
+                if apply:
 
-                    Member.objects.filter(
+                    count = Member.objects.filter(
                         pk=member.pk,
-                        tenant_id=tenant_id
+                        tenant_id=tenant_id,
+                        is_deleted=False,
+                        mbid=member.mbid
                     ).update(
                         plan_id=plan.pk
                     )
 
+                    if count != 1:
+
+                        raise CommandError(
+                            f"Member changed during import: {mbid}"
+                        )
+
                 updated += 1
 
         # -----------------------------------------
-        # FINAL REPORT
+        # SHOW PLAN-WISE MEMBER COUNTS
         # -----------------------------------------
 
-        self.stdout.write("")
+        self.stdout.write(
+            "\n--- PLAN-WISE MEMBER COUNT ---"
+        )
+
+        for plan_name, count in sorted(
+            mapping_summary.items()
+        ):
+
+            self.stdout.write(
+                f"{plan_name}: {count}"
+            )
+
+        # -----------------------------------------
+        # REVIEW MISSING SCHEMES OR PLANS
+        # -----------------------------------------
+
+        if review_reasons:
+
+            self.stdout.write(
+                "\n--- RECORDS REQUIRING REVIEW ---"
+            )
+
+            for reason, count in sorted(
+                review_reasons.items()
+            ):
+
+                self.stdout.write(
+                    f"{reason}: {count}"
+                )
+
+        # -----------------------------------------
+        # FINAL SUMMARY
+        # -----------------------------------------
 
         self.stdout.write(
-            self.style.SUCCESS(
-                "Member plan mapping completed!"
-            )
+            "\n--- MEMBER PLAN MAPPING SUMMARY ---"
         )
 
         self.stdout.write(
-            f"{'Would update' if dry_run else 'Updated'}: {updated}"
+            f"{'Updated' if apply else 'Would update'}: {updated}"
         )
 
         self.stdout.write(
@@ -405,5 +593,15 @@ class Command(BaseCommand):
         )
 
         self.stdout.write(
-            f"Skipped: {skipped}"
+            f"Ambiguous records: {ambiguous}"
+        )
+
+        self.stdout.write(
+            f"Invalid records: {invalid}"
+        )
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                "Member plan mapping completed!"
+            )
         )
