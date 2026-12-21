@@ -5944,6 +5944,8 @@ def prepare_paid_member_access(member):
                 "synchronization could not be queued."
             ),
         }
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def renew_member(request, member_id):
@@ -6637,6 +6639,7 @@ def add_member_payment(request, member_id):
             },
             status=404
         )
+
 
 # ============================================================
 # ENQUIRY

@@ -37,6 +37,7 @@ class Command(BaseCommand):
             help="Apply membership status changes to the database.",
         )
 
+
     def handle(self, *args, **options):
 
         tenant_id = options["tenant_id"]
