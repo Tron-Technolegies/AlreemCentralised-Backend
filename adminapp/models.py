@@ -58,6 +58,8 @@ class CustomUser(AbstractUser):
 
     def __str__(self):
         return self.username
+
+        
 class Member(TenantBaseModel):
 
     id = models.CharField(
